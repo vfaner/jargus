@@ -5,7 +5,7 @@
 [![Gitee Stars](https://gitee.com/super_rgh/jargus/badge/star.svg?theme=dark)](https://gitee.com/super_rgh/jargus)
 [![GitHub Stars](https://img.shields.io/github/stars/vfaner/jargus?style=flat)](https://github.com/vfaner/jargus)
 [![AtomGit Mirror](https://img.shields.io/badge/AtomGit-mirror-1f6feb)](https://gitcode.com/vfaner/jargus)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/vfaner/jargus?label=release)](https://github.com/vfaner/jargus/releases)
 
 > An out-of-the-box Java code quality review platform: local static analysis engine + optional AI deep review + SonarQube-style five-grade scoring & quality gates + end-to-end CI/CD wiring + email report delivery.
@@ -112,7 +112,7 @@ All screenshots are taken from real running pages; image assets live in the [`im
 | CI/CD | Webhook + status write-back + MR/PR comments | Needs plugins | DIY scripts | GitHub ecosystem only |
 | Report email | Auto HTML summary + PDF attachment | Custom integration required | Not included | Not included |
 | Domestic (Xinchuang) DBs | DM / Kingbase / openGauss etc. drivers bundled | Mainstream databases only | N/A | N/A |
-| Licensing | MIT | Community free, enterprise paid | Free | Private repos require paid GHAS |
+| Licensing | Apache-2.0 | Community free, enterprise paid | Free | Private repos require paid GHAS |
 | Language coverage | Java | Multi-language | Mostly Java | Multi-language |
 
 > Compiled from each product's official public documentation as of September 2026, for selection reference only; it does not constitute an evaluation or endorsement of any product. Corrections are welcome via Issue / PR.
@@ -301,4 +301,4 @@ Issues / Pull Requests welcome; QQ: 817094 / 2912167928; QQ group: 426669837; We
 
 ## 📄 License
 
-Released under the [MIT License](LICENSE) — free to use, modify and distribute commercially.
+Released under the [Apache License 2.0](LICENSE) — free to use, modify and distribute commercially; keep the copyright notice, LICENSE and NOTICE when redistributing. Releases up to v2.0.7 remain under the MIT License.

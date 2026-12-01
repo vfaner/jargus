@@ -5,7 +5,7 @@
 [![Gitee Stars](https://gitee.com/super_rgh/jargus/badge/star.svg?theme=dark)](https://gitee.com/super_rgh/jargus)
 [![GitHub Stars](https://img.shields.io/github/stars/vfaner/jargus?style=flat)](https://github.com/vfaner/jargus)
 [![AtomGit Mirror](https://img.shields.io/badge/AtomGit-mirror-1f6feb)](https://gitcode.com/vfaner/jargus)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/vfaner/jargus?label=release)](https://github.com/vfaner/jargus/releases)
 
 > 开箱即用的 Java 代码质量评审平台：本地静态分析引擎 + 可选 AI 深度评审 + SonarQube 式五级评分与质量门禁 + CI/CD 全链路联动 + 扫描报告邮件推送。
@@ -112,7 +112,7 @@ JArgus 据此以**一个 JAR / 一个容器**交付「扫描 → 评分 → 门�
 | CI/CD | Webhook + 状态回写 + MR/PR 评论 | 需插件对接 | 需自写脚本 | 限 GitHub 生态 |
 | 报告邮件 | 自动发 HTML 摘要 + PDF 附件 | 需自行集成 | 不含 | 不含 |
 | 信创数据库 | 达梦 / 金仓 / openGauss 等驱动内置 | 仅主流数据库 | 不适用 | 不适用 |
-| 授权 | MIT | 社区免费、企业付费 | 免费 | 私有仓库需付费 GHAS |
+| 授权 | Apache-2.0 | 社区免费、企业付费 | 免费 | 私有仓库需付费 GHAS |
 | 语言覆盖 | Java | 多语言 | Java 为主 | 多语言 |
 
 > 对比基于 2026 年 9 月各产品官方公开文档整理，仅供选型参考，不构成对任何产品的评价或背书；如有疏漏欢迎 Issue / PR 指正。
@@ -310,4 +310,4 @@ curl -X POST "<Webhook地址>/upload" \
 
 ## 📄 开源协议
 
-本项目基于 [MIT License](LICENSE) 开源，可自由使用、修改与商用。
+本项目基于 [Apache License 2.0](LICENSE) 开源，可自由使用、修改与商用；再分发时请保留版权声明、LICENSE 与 NOTICE。v2.0.7 及更早的发布版本仍按 MIT 许可提供。
