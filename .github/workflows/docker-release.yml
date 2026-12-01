@@ -12,8 +12,11 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '要发布的 tag（例如 v2.0.7）'
+        description: '要发布的 tag（用于镜像版本号，例如 v2.0.7）'
         required: true
+      ref:
+        description: '构建源码的 ref（分支或 tag；留空 = 使用上面的 tag）'
+        required: false
 
 permissions:
   contents: read
@@ -28,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: ${{ github.event.inputs.ref || github.event.inputs.tag || github.ref }}
 
       - name: 校验 tag 与 pom 版本
         id: version
