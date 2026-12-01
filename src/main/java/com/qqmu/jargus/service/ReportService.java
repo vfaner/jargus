@@ -111,30 +111,35 @@ public class ReportService {
         // 内容列比容器每侧再内缩 28pt（近似 HTML .report-body 内边距），横幅铺满容器
         Document document = new Document(PageSize.A4, 44, 44, 16, 24);
 
-        try (FileOutputStream fos = new FileOutputStream(pdfPath.toFile())) {
-            PdfWriter writer = PdfWriter.getInstance(document, fos);
-            writer.setPageEvent(new PageBgEvent());
-            document.open();
+        // 先写同目录临时文件再原子替换：邮件通知与用户下载可能同时生成同一份报告，
+        // 直接写目标路径会互相截断，读到半截 PDF 还会因 mtime 较新被当成有效缓存
+        Path pdfTemp = reportDir.resolve(pdfPath.getFileName() + ".tmp-" + java.util.UUID.randomUUID());
+        try {
+            try (FileOutputStream fos = new FileOutputStream(pdfTemp.toFile())) {
+                PdfWriter writer = PdfWriter.getInstance(document, fos);
+                writer.setPageEvent(new PageBgEvent());
+                document.open();
 
-            PdfFonts fonts = buildFonts();
+                PdfFonts fonts = buildFonts();
 
-            writeHeaderBanner(document, writer, fonts);
+                writeHeaderBanner(document, writer, fonts);
 
-            writeInfoSection(document, task, issues, fonts);
+                writeInfoSection(document, task, issues, fonts);
 
-            writeQualitySection(document, quality, fonts);
+                writeQualitySection(document, quality, fonts);
 
-            writeCategorySection(document, issues, fonts);
+                writeCategorySection(document, issues, fonts);
 
-            writeIssuesSection(document, issues, fonts, writer);
+                writeIssuesSection(document, issues, fonts, writer);
 
-            writeFooter(document, task, fonts);
+                writeFooter(document, task, fonts);
 
-            document.close();
+                document.close();
+            }
+            moveAtomically(pdfTemp, pdfPath);
         } catch (Exception e) {
-            // 生成异常时 document.close() 没跑，fos 已关但磁盘上留了截断 PDF；
-            // 不删的话下次调用会命中上方的 mtime >= completedAt 缓存判定，把坏文件当有效报告返回。
-            try { Files.deleteIfExists(pdfPath); } catch (IOException ignored) { }
+            // 生成异常时留下的是临时文件；删掉它，目标路径保持为空/旧值
+            try { Files.deleteIfExists(pdfTemp); } catch (IOException ignored) { }
             throw e;
         }
 
@@ -407,6 +412,16 @@ public class ReportService {
         document.add(footerTable);
     }
 
+    /** 同目录临时文件 + 原子替换：并发读取方不会看到半截文件。 */
+    private static void moveAtomically(Path tmp, Path target) throws IOException {
+        try {
+            Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+            Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
     /**
      * 生成 HTML 报告
      */
@@ -437,7 +452,9 @@ public class ReportService {
         Path reportDir = Paths.get(workDir, "reports");
         Files.createDirectories(reportDir);
         Path htmlPath = reportDir.resolve("scan-report-" + taskId + ".html");
-        Files.writeString(htmlPath, html, StandardCharsets.UTF_8);
+        Path htmlTemp = reportDir.resolve(htmlPath.getFileName() + ".tmp-" + java.util.UUID.randomUUID());
+        Files.writeString(htmlTemp, html, StandardCharsets.UTF_8);
+        moveAtomically(htmlTemp, htmlPath);
 
         log.info("HTML 报告生成成功: taskId={}, path={}", taskId, htmlPath);
         return htmlPath.toAbsolutePath().toString();

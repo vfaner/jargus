@@ -30,12 +30,13 @@ class ClientIpResolverTest {
     }
 
     @Test
-    void trustedPeerUsesFirstValidForwardedAddress() {
+    void trustedPeerUsesRightmostForwardedAddressSetByProxy() {
         when(matcher.isTrusted("127.0.0.1")).thenReturn(true);
         MockHttpServletRequest request = request("127.0.0.1");
+        // 客户端自带的伪造值在最左（可被随意改动），代理追加的真实地址在末尾
         request.addHeader("X-Forwarded-For", "1.2.3.4, 10.0.0.1");
 
-        assertEquals("1.2.3.4", resolver.resolve(request));
+        assertEquals("10.0.0.1", resolver.resolve(request));
     }
 
     @Test

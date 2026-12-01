@@ -137,6 +137,13 @@ public class SsoConfigService {
         } else {
             configMapper.updateById(entity);
         }
+        if (SsoConfig.MODE_HEADER.equals(entity.getAuthMode())
+                && (entity.getSecretHeaderName() == null || entity.getSecretHeaderName().isBlank())) {
+            // 无共享密钥时，唯一的信任边界是受信代理是否剥离客户端自带的 X-Auth-* 头；
+            // 这种配置一旦代理没配对，外部请求就能直接伪造管理员身份
+            log.warn("网关头认证未配置共享密钥：请确认反向代理会剥离客户端自带的 X-Auth-* 头，"
+                    + "否则 127.0.0.1 反代场景下可被伪造管理员");
+        }
         return toView(getRaw());
     }
 

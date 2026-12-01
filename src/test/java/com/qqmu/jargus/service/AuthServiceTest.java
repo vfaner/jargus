@@ -88,6 +88,51 @@ class AuthServiceTest {
         assertEquals("REMOTE", result.getUser().getSource());
     }
 
+    @Test
+    void remoteLoginCannotTakeOverLocalAccount() {
+        RemoteAuthConfig config = new RemoteAuthConfig();
+        config.setId(3L);
+        config.setConfigName("oa");
+        config.setIsEnabled(true);
+        config.setLoginUrl("https://oa.example.com/login");
+        when(remoteAuthConfigService.getRawById(3L)).thenReturn(config);
+        when(remoteAuthConfigService.invokeLogin(any(), anyString(), anyString()))
+                .thenReturn(Map.of("ok", true));
+
+        SysUser localAdmin = localUser();
+        when(userMapper.selectOne(any(Wrapper.class))).thenReturn(localAdmin);
+
+        RuntimeException e = assertThrows(RuntimeException.class,
+                () -> authService.loginRemote("admin", "pw", 3L));
+        assertEquals("该用户名已被本地账号占用，请联系管理员", e.getMessage());
+        verify(userMapper, never()).updateById(any(SysUser.class));
+    }
+
+    @Test
+    void remoteLoginCannotReEnableDisabledUser() {
+        RemoteAuthConfig config = new RemoteAuthConfig();
+        config.setId(3L);
+        config.setConfigName("oa");
+        config.setIsEnabled(true);
+        config.setLoginUrl("https://oa.example.com/login");
+        when(remoteAuthConfigService.getRawById(3L)).thenReturn(config);
+        when(remoteAuthConfigService.invokeLogin(any(), anyString(), anyString()))
+                .thenReturn(Map.of("ok", true));
+
+        SysUser disabled = new SysUser();
+        disabled.setId(5L);
+        disabled.setUsername("bob");
+        disabled.setSource("REMOTE");
+        disabled.setRole("VIEWER");
+        disabled.setIsEnabled(false);
+        when(userMapper.selectOne(any(Wrapper.class))).thenReturn(disabled);
+
+        RuntimeException e = assertThrows(RuntimeException.class,
+                () -> authService.loginRemote("bob", "pw", 3L));
+        assertEquals("该用户已被禁用，请联系管理员", e.getMessage());
+        verify(userMapper, never()).updateById(any(SysUser.class));
+    }
+
     private static SysUser localUser() {
         SysUser user = new SysUser();
         user.setId(1L);

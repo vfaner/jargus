@@ -76,6 +76,19 @@ public class CiScanExecutor {
         }
     }
 
+    /** 从 http(s)/git/ssh/git@ 地址里取 host；解析失败返回 null，交给 JGit 报明确错误。 */
+    private static String repositoryHost(String repoUrl) {
+        try {
+            String url = repoUrl;
+            if (url.startsWith("git@")) {
+                url = "ssh://" + url.replaceFirst("^git@([^:]+):", "$1/");
+            }
+            return java.net.URI.create(url).getHost();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /**
      * 克隆 Git 仓库到按记录隔离的临时目录 ./work/ci/{recordId}
      */
@@ -87,6 +100,15 @@ public class CiScanExecutor {
             // 内网 http(s) 自建 GitLab/Gitee 是合法场景，不按 IP 段拦截。
             if (repoUrl == null || !repoUrl.matches("(?i)^(https?|git|ssh)://\\S+|^git@\\S+")) {
                 throw new IllegalArgumentException("非法的仓库地址（仅支持 http(s)/git/ssh）: " + repoUrl);
+            }
+            // 内网 Git 服务器是合法场景，因此不按私网段拦截；但云元数据/链路本地地址
+            // 一律不是代码仓库，GENERIC webhook 的 repoUrl 可被持 token 者伪造，必须挡住
+            String repoHost = repositoryHost(repoUrl);
+            if (repoHost != null && (repoHost.matches("^169\\.254\\.\\d+\\.\\d+$")
+                    || repoHost.equalsIgnoreCase("metadata.google.internal")
+                    || repoHost.equalsIgnoreCase("metadata")
+                    || repoHost.toLowerCase(java.util.Locale.ROOT).startsWith("fe80:"))) {
+                throw new IllegalArgumentException("禁止克隆链路本地/云元数据地址: " + repoUrl);
             }
             Path workDir = Paths.get("./work/ci", String.valueOf(recordId));
             Files.createDirectories(workDir);

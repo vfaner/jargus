@@ -28,8 +28,11 @@ public class ClientIpResolver {
         }
         String forwardedFor = request.getHeader("X-Forwarded-For");
         if (forwardedFor != null && !forwardedFor.isBlank()) {
-            for (String part : forwardedFor.split(",")) {
-                String candidate = canonical(part.trim());
+            // 取最右侧的合法地址：nginx 的 $proxy_add_x_forwarded_for 是把真实客户端
+            // 追加在末尾，最左值可能是客户端自己伪造的，用它做限流 key 可被无限绕过
+            String[] parts = forwardedFor.split(",");
+            for (int i = parts.length - 1; i >= 0; i--) {
+                String candidate = canonical(parts[i].trim());
                 if (candidate != null) {
                     return candidate;
                 }

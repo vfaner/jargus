@@ -2,12 +2,15 @@ package com.qqmu.jargus.controller;
 
 import com.qqmu.jargus.dto.Result;
 import com.qqmu.jargus.entity.RemoteAuthConfig;
+import com.qqmu.jargus.security.ClientIpResolver;
 import com.qqmu.jargus.security.JwtAuthFilter;
 import com.qqmu.jargus.security.PublicAccess;
+import com.qqmu.jargus.security.SsoLoginRateLimiter;
 import com.qqmu.jargus.security.UserContext;
 import com.qqmu.jargus.service.AuthService;
 import com.qqmu.jargus.service.RemoteAuthConfigService;
 import com.qqmu.jargus.service.SsoConfigService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -37,6 +40,8 @@ public class AuthController {
     private final AuthService authService;
     private final RemoteAuthConfigService remoteAuthConfigService;
     private final SsoConfigService ssoConfigService;
+    private final SsoLoginRateLimiter loginRateLimiter;
+    private final ClientIpResolver clientIpResolver;
 
     @Value("${app.jwt-expire-hours:24}")
     private int jwtExpireHours;
@@ -46,15 +51,27 @@ public class AuthController {
      */
     @PostMapping("/login")
     public Result<AuthService.LoginResult> login(@RequestBody Map<String, String> body,
-                                                 HttpServletResponse response) {
+                                                 HttpServletResponse response,
+                                                 HttpServletRequest request) {
         String username = body.get("username");
         String password = body.get("password");
         if (username == null || password == null) {
             return Result.error("用户名和密码不能为空");
         }
-        AuthService.LoginResult result = authService.loginLocal(username, password);
-        issueCookie(response, result.getToken());
-        return Result.success(result);
+        String key = "login:" + clientIpResolver.resolve(request) + ":"
+                + username.trim().toLowerCase(java.util.Locale.ROOT);
+        if (loginRateLimiter.isBlocked(key)) {
+            return Result.error(429, "登录失败次数过多，请稍后再试");
+        }
+        try {
+            AuthService.LoginResult result = authService.loginLocal(username, password);
+            loginRateLimiter.reset(key);
+            issueCookie(response, result.getToken());
+            return Result.success(result);
+        } catch (RuntimeException e) {
+            loginRateLimiter.recordFailure(key);
+            throw e;
+        }
     }
 
     /**
@@ -62,7 +79,8 @@ public class AuthController {
      */
     @PostMapping("/remote-login")
     public Result<AuthService.LoginResult> remoteLogin(@RequestBody Map<String, String> body,
-                                                       HttpServletResponse response) {
+                                                       HttpServletResponse response,
+                                                       HttpServletRequest request) {
         String username = body.get("username");
         String password = body.get("password");
         String configIdStr = body.get("configId");
@@ -73,9 +91,20 @@ public class AuthController {
             // 非法 configId 是客户端参数错误，不能落到全局异常处理器变成 500
             return Result.error(400, "远端登录方式参数不正确");
         }
-        AuthService.LoginResult result = authService.loginRemote(username, password, configId);
-        issueCookie(response, result.getToken());
-        return Result.success(result);
+        String key = "remote-login:" + clientIpResolver.resolve(request) + ":"
+                + (username == null ? "" : username.trim().toLowerCase(java.util.Locale.ROOT));
+        if (loginRateLimiter.isBlocked(key)) {
+            return Result.error(429, "登录失败次数过多，请稍后再试");
+        }
+        try {
+            AuthService.LoginResult result = authService.loginRemote(username, password, configId);
+            loginRateLimiter.reset(key);
+            issueCookie(response, result.getToken());
+            return Result.success(result);
+        } catch (RuntimeException e) {
+            loginRateLimiter.recordFailure(key);
+            throw e;
+        }
     }
 
     /**

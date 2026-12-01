@@ -42,6 +42,16 @@ public class UpdateService {
 
     private static final Logger log = LoggerFactory.getLogger(UpdateService.class);
 
+    /**
+     * 远端版本号允许的字符：它会被拼进下载文件名和重启脚本，绝不能带引号/分号/空格。
+     */
+    private static final java.util.regex.Pattern SAFE_VERSION =
+            java.util.regex.Pattern.compile("^[0-9A-Za-z._+-]{1,64}$");
+
+    static boolean isSafeVersion(String version) {
+        return version != null && SAFE_VERSION.matcher(version).matches();
+    }
+
     /** 下载与磁盘的安全上限：当前发布约 86MB，留足余量。 */
     private static final long MAX_JAR_BYTES = 400L * 1024 * 1024;
     private static final long MIN_JAR_BYTES = 1024 * 1024;
@@ -160,6 +170,10 @@ public class UpdateService {
             throw new IllegalStateException("当前已是最新版本或无法检测到新版本");
         }
         String latest = v.getLatestVersion();
+        if (!isSafeVersion(latest)) {
+            // 远端 tag 形如 2.0.8";cmd;" 也不能放行：版本号会进下载文件名与重启脚本
+            throw new IllegalStateException("远端版本号格式异常，已中止更新");
+        }
         if (currentVersion.isEmpty()) {
             throw new IllegalStateException("无法确定当前运行版本，为安全起见已中止更新");
         }

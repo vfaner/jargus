@@ -156,25 +156,17 @@ public class VersionService {
             return new UpdateCheck(false, false, false,
                     currentVersion, null, null, null);
         }
-        try {
-            ReleaseFeed.Release latest = feed.latest();
-            String latestVersion = stripV(latest.tag());
-            int cmp = currentVersion == null ? 0 : compareVersions(latestVersion, currentVersion);
-            boolean update = currentVersion != null && cmp > 0;
-            boolean artifactUpdated = currentVersion != null && cmp == 0
-                    && unignoredArtifactKey(latest) != null;
-            return new UpdateCheck(true, update || artifactUpdated, artifactUpdated,
-                    currentVersion, latestVersion, latest.tag(),
-                    trustedReleaseUrl(latest.htmlUrl()));
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            return new UpdateCheck(false, false, false,
-                    currentVersion, null, null, null);
-        } catch (Exception e) {
-            log.debug("版本检查失败: {}", e.toString());
-            return new UpdateCheck(false, false, false,
-                    currentVersion, null, null, null);
-        }
+        // 只触发「去重后的后台刷新」，结果读缓存：原实现每个请求同步打 GitHub/Gitee，
+        // 任意 VIEWER 循环调用即可打满未认证配额（60 次/小时/IP）并长期占用请求线程
+        requestRefresh();
+        VersionInfo v = snapshot();
+        String latest = v.getLatestVersion();
+        boolean hasLatest = latest != null && !latest.isBlank();
+        int cmp = hasLatest && currentVersion != null ? compareVersions(latest, currentVersion) : 0;
+        boolean update = hasLatest && currentVersion != null && cmp > 0;
+        boolean artifactUpdated = v.getState() == VersionInfo.State.ARTIFACT_UPDATED;
+        return new UpdateCheck(hasLatest, update || artifactUpdated, artifactUpdated,
+                currentVersion, latest, v.getLatestTag(), v.getReleaseUrl());
     }
 
     /**

@@ -146,6 +146,20 @@ public class AuthService {
                 new QueryWrapper<SysUser>().eq("username", remoteUsername)
         );
         LocalDateTime now = LocalDateTime.now();
+        if (user != null) {
+            // 与 SSO 路径保持一致：绝不允许远端认证冒充/覆盖本地账号，
+            // 也不允许重新启用被管理员禁用的账号
+            if ("LOCAL".equalsIgnoreCase(user.getSource())) {
+                throw new RuntimeException("该用户名已被本地账号占用，请联系管理员");
+            }
+            if (!Boolean.TRUE.equals(user.getIsEnabled())) {
+                throw new RuntimeException("该用户已被禁用，请联系管理员");
+            }
+            if (!"REMOTE".equalsIgnoreCase(user.getSource())
+                    && !"SSO".equalsIgnoreCase(user.getSource())) {
+                throw new RuntimeException("该用户名已被其他来源的账号占用，请联系管理员");
+            }
+        }
         if (user == null) {
             user = new SysUser();
             user.setUsername(remoteUsername);
