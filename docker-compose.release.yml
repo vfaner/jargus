@@ -1,0 +1,41 @@
+# 百目 JArgus · 使用官方镜像的单机部署（不本地构建）
+#
+#   docker compose -f docker-compose.release.yml up -d
+#   浏览器打开 http://localhost:8080（初始 admin / view，密码 123456，登录后请立即修改）
+#
+# 升级：修改下方 image 的版本号（或在 .env 设置 JARGUS_VERSION），再执行
+#   docker compose -f docker-compose.release.yml up -d
+# 命名卷 jargus-* 会保留，不要 docker compose down -v。
+services:
+  jargus:
+    image: vfaner/jargus:${JARGUS_VERSION:-2.0.7}
+    container_name: jargus
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      TZ: Asia/Shanghai
+      APP_AUTH_ENABLED: "true"
+      # 留空 = 每次启动随机生成，容器重建后需重新登录（推荐）
+      APP_JWT_SECRET: ${APP_JWT_SECRET:-}
+      # 生产环境务必在 .env 配置；留空会退回源码内置默认密钥并打警告
+      APP_CRYPTO_KEY: ${APP_CRYPTO_KEY:-}
+      JAVA_OPTS: "-XX:MaxRAMPercentage=75.0 -Duser.timezone=Asia/Shanghai"
+    volumes:
+      - jargus-data:/app/data
+      - jargus-work:/app/work
+      - jargus-logs:/app/logs
+      - jargus-lib:/app/lib
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+
+volumes:
+  jargus-data:
+  jargus-work:
+  jargus-logs:
+  jargus-lib:

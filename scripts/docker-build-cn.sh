@@ -3,10 +3,12 @@
 # Maven / apt 使用国内镜像源
 set -euo pipefail
 
-IMAGE_TAG="${1:-2.0.0}"
 MIRROR="${DOCKER_MIRROR:-docker.m.daocloud.io}"
 
 cd "$(dirname "$0")/.."
+
+POM_VERSION="$(python3 -c 'import xml.etree.ElementTree as E; r = E.parse("pom.xml").getroot(); print(r.findtext("{http://maven.apache.org/POM/4.0.0}version") or "")' 2>/dev/null || true)"
+IMAGE_TAG="${1:-${POM_VERSION:-latest}}"
 
 echo ">>> 使用镜像站 ${MIRROR} 构建 jargus:${IMAGE_TAG} ..."
 docker build \

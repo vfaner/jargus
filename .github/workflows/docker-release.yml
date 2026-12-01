@@ -1,0 +1,80 @@
+name: Docker image
+
+# 发布 tag（如 v2.0.7）时构建官方镜像；也可以在 Actions 页面手动输入已有 tag 补发。
+# 推送目标：
+#   Docker Hub  vfaner/jargus:<版本> / :latest —— 需要仓库 Secrets DOCKERHUB_USERNAME / DOCKERHUB_TOKEN
+#   GHCR        ghcr.io/vfaner/jargus:<版本> / :latest —— 使用 GITHUB_TOKEN，无需额外配置
+# 双架构：linux/amd64 + linux/arm64（Apple Silicon / ARM 服务器可直接拉取）。
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要发布的 tag（例如 v2.0.7）'
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    env:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: 校验 tag 与 pom 版本
+        id: version
+        run: |
+          REF="${{ github.event.inputs.tag || github.ref_name }}"
+          SEMVER="${REF#v}"
+          POM_VERSION="$(python3 -c 'import xml.etree.ElementTree as E; r = E.parse("pom.xml").getroot(); print(r.findtext("{http://maven.apache.org/POM/4.0.0}version") or "")')"
+          if [ "$POM_VERSION" != "$SEMVER" ]; then
+            echo "::error::tag $REF 与 pom.xml 版本 $POM_VERSION 不一致；先把 pom 版本对齐再发版，避免镜像 tag 与包内版本不符"
+            exit 1
+          fi
+          echo "semver=${SEMVER}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        if: env.DOCKERHUB_TOKEN != ''
+        uses: docker/login-action@v3
+        with:
+          username: ${{ env.DOCKERHUB_USERNAME }}
+          password: ${{ env.DOCKERHUB_TOKEN }}
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 组装镜像 tag
+        id: images
+        run: |
+          SEMVER="${{ steps.version.outputs.semver }}"
+          TAGS="ghcr.io/vfaner/jargus:${SEMVER},ghcr.io/vfaner/jargus:latest"
+          if [ -n "$DOCKERHUB_TOKEN" ]; then
+            TAGS="${TAGS},vfaner/jargus:${SEMVER},vfaner/jargus:latest"
+          fi
+          echo "list=${TAGS}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.images.outputs.list }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

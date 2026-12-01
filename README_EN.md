@@ -183,10 +183,10 @@ docker compose logs -f     # logs
 **Plain docker:**
 
 ```bash
-# Build the image (multi-stage: Maven build → JRE runtime)
-./scripts/docker-build.sh 2.0.6
+# Build the image (multi-stage: Maven build → JRE runtime; version read from pom.xml)
+./scripts/docker-build.sh
 # In mainland-China networks, build via registry mirrors:
-./scripts/docker-build-cn.sh 2.0.6
+./scripts/docker-build-cn.sh
 
 # Run with persistent volumes
 docker run -d --name jargus \
@@ -197,7 +197,7 @@ docker run -d --name jargus \
   -v jargus-lib:/app/lib \
   -e APP_CRYPTO_KEY="your-16-char-key" \
   --restart unless-stopped \
-  jargus:2.0.6
+  jargus:latest
 ```
 
 Health check: `curl http://localhost:8080/actuator/health` → `{"status":"UP"}`

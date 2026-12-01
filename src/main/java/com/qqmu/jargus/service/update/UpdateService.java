@@ -33,6 +33,8 @@ import com.qqmu.jargus.service.version.VersionService;
  *   <li>只支持 POSIX + `java -jar` 部署（Linux/macOS）；IDE 内启动、Windows、JAR 不可写、
  *       无法定位运行中 jar 时一律明确报错、原地不动。</li>
  *   <li>替换与重启交给脱离进程的 shell 脚本做（本 JVM 退出后才换文件），失败可回滚。</li>
+ *   <li>容器内禁用：应用在容器里是 PID 1，退出时容器会立刻终止全部进程，重启脚本
+ *       来不及替换 jar；容器部署应改为拉取新镜像并重建容器。</li>
  * </ul>
  */
 @Service
@@ -93,6 +95,45 @@ public class UpdateService {
     }
 
     /**
+     * 判断是否运行在容器内。抽成纯函数便于测试；真实探测见 {@link #isRunningInContainer()}。
+     *
+     * @param dockerMarker    {@code /.dockerenv} 是否存在（Docker 默认会创建）
+     * @param containerMarker {@code /run/.containerenv} 是否存在（Podman）
+     * @param cgroup          {@code /proc/1/cgroup} 内容，cgroup v1 下能看出 docker/kubepods
+     * @param k8sServiceHost  环境变量 {@code KUBERNETES_SERVICE_HOST}
+     */
+    static boolean isContainerEnv(boolean dockerMarker, boolean containerMarker,
+                                  String cgroup, String k8sServiceHost) {
+        if (dockerMarker || containerMarker) {
+            return true;
+        }
+        if (k8sServiceHost != null && !k8sServiceHost.isBlank()) {
+            return true;
+        }
+        if (cgroup == null) {
+            return false;
+        }
+        String s = cgroup.toLowerCase(java.util.Locale.ROOT);
+        return s.contains("docker") || s.contains("kubepods")
+                || s.contains("containerd") || s.contains("libpod");
+    }
+
+    /** 真实环境探测：容器内一键更新会让容器停在 RESTARTING，必须提前拦截。 */
+    static boolean isRunningInContainer() {
+        String cgroup = null;
+        try {
+            cgroup = Files.readString(Path.of("/proc/1/cgroup"));
+        } catch (Exception ignored) {
+            // 非 Linux 或不可读（macOS 开发机），只能依赖 marker 与环境变量
+        }
+        return isContainerEnv(
+                Files.exists(Path.of("/.dockerenv")),
+                Files.exists(Path.of("/run/.containerenv")),
+                cgroup,
+                System.getenv("KUBERNETES_SERVICE_HOST"));
+    }
+
+    /**
      * 执行更新。在后台线程下载，调用方据此立即返回、前端轮询 {@link #status()}。
      *
      * @throws IllegalStateException 前置校验不通过（不做任何写操作）
@@ -100,6 +141,12 @@ public class UpdateService {
     public synchronized void startUpdate() {
         if (!enabled) {
             throw new IllegalStateException("一键更新已被管理员关闭（app.update.enabled=false）");
+        }
+        // 容器里 PID 1 一退出容器就停止，重启脚本会被一起杀掉，更新只会把服务停掉
+        if (isRunningInContainer()) {
+            throw new IllegalStateException(
+                    "当前运行在容器内，一键更新会随容器重建丢失（且可能导致服务停止）。"
+                            + "请拉取新镜像后重建容器：docker pull vfaner/jargus:<版本> && docker compose up -d");
         }
         Progress p = this.progress;
         if (p != null && !p.state().equals("FAILED") && !p.state().equals("DONE")) {

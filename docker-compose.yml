@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: jargus:2.0.0
+    image: jargus:${JARGUS_VERSION:-2.0.7}
     container_name: jargus
     ports:
       - "8080:8080"
@@ -30,7 +30,7 @@ services:
       interval: 15s
       timeout: 5s
       retries: 5
-      start_period: 60s
+      start_period: 90s
 
 volumes:
   jargus-data:

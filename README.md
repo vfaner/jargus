@@ -170,7 +170,16 @@ java -jar target/jargus.jar
 
 ### 方式三：Docker（推荐生产环境）
 
-**docker compose 一键起：**
+**官方镜像（Docker Hub / GHCR，amd64 + arm64）：**
+
+```bash
+docker pull vfaner/jargus:2.0.7          # 国内网络不畅时改用 ghcr.io/vfaner/jargus:2.0.7
+docker compose -f docker-compose.release.yml up -d
+```
+
+发布 tag 时由 `.github/workflows/docker-release.yml` 构建双架构镜像；GHCR 包首次推送后需在 Packages 设置里改为 Public 才能匿名拉取。升级请改镜像 tag 后重建容器——**容器内的「一键更新」会被拒绝并提示改用 `docker pull`**（应用在容器里是 PID 1，自更新会停掉容器且随重建丢失）。
+
+**本地构建 · docker compose 一键起：**
 
 ```bash
 # 可选：复制 .env.example 为 .env，修改 JWT 与 AES 密钥
@@ -183,10 +192,10 @@ docker compose logs -f     # 跟踪日志
 **docker 命令方式：**
 
 ```bash
-# 构建镜像（多阶段：Maven 打包 → JRE 运行时）
-./scripts/docker-build.sh 2.0.6
+# 构建镜像（多阶段：Maven 打包 → JRE 运行时；版本号自动读 pom.xml）
+./scripts/docker-build.sh
 # 国内网络环境可用镜像站加速构建：
-./scripts/docker-build-cn.sh 2.0.6
+./scripts/docker-build-cn.sh
 
 # 运行（数据卷持久化）
 docker run -d --name jargus \
@@ -197,7 +206,7 @@ docker run -d --name jargus \
   -v jargus-lib:/app/lib \
   -e APP_CRYPTO_KEY="your-16-char-key" \
   --restart unless-stopped \
-  jargus:2.0.6
+  jargus:latest
 ```
 
 健康检查：`curl http://localhost:8080/actuator/health` → `{"status":"UP"}`
