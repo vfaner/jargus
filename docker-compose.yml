@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: jargus:${JARGUS_VERSION:-2.0.7}
+    image: jargus:${JARGUS_VERSION:-2.0.8}
     container_name: jargus
     ports:
       - "8080:8080"

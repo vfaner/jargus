@@ -8,7 +8,7 @@
 # 命名卷 jargus-* 会保留，不要 docker compose down -v。
 services:
   jargus:
-    image: vfaner/jargus:${JARGUS_VERSION:-2.0.7}
+    image: vfaner/jargus:${JARGUS_VERSION:-2.0.8}
     container_name: jargus
     ports:
       - "8080:8080"

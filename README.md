@@ -173,7 +173,7 @@ java -jar target/jargus.jar
 **官方镜像（Docker Hub / GHCR，amd64 + arm64）：**
 
 ```bash
-docker pull vfaner/jargus:2.0.7          # 国内网络不畅时改用 ghcr.io/vfaner/jargus:2.0.7
+docker pull vfaner/jargus:2.0.8          # 国内网络不畅时改用 ghcr.io/vfaner/jargus:2.0.8
 docker compose -f docker-compose.release.yml up -d
 ```
 
