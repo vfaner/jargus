@@ -4,8 +4,6 @@ package com.qqmu.jargus.checker;
  * 检查器类型枚举
  */
 public enum CheckerType {
-    /** 编译诊断 */
-    COMPILATION("compilation", "编译诊断", "基础", true),
     /** 空指针检测 */
     NULL_POINTER("nullpointer", "空指针检测", "缺陷", true),
     /** 未使用方法检测 */
@@ -28,10 +26,6 @@ public enum CheckerType {
     SECURITY("security", "安全漏洞检测", "安全", true),
     /** 并发问题检测 */
     CONCURRENCY("concurrency", "并发问题检测", "并发", true),
-    /** 性能问题检测 */
-    PERFORMANCE("performance", "性能问题检测", "性能", true),
-    /** Spring 最佳实践 */
-    SPRING_BEST_PRACTICE("spring_best_practice", "Spring最佳实践", "框架", true),
     /** 架构约束检查 */
     ARCHITECTURE("architecture", "架构约束检查", "架构", true),
     /** 依赖漏洞扫描 */
@@ -57,15 +51,5 @@ public enum CheckerType {
 
     public String getCode() { return code; }
     public String getName() { return name; }
-    public String getCategory() { return category; }
     public boolean isLocal() { return local; }
-
-    public static CheckerType fromCode(String code) {
-        for (CheckerType type : values()) {
-            if (type.code.equalsIgnoreCase(code)) {
-                return type;
-            }
-        }
-        return null;
-    }
 }

@@ -11,6 +11,7 @@ import com.qqmu.jargus.llm.AiClientFactory;
 import com.qqmu.jargus.mapper.ScanIssueMapper;
 import com.qqmu.jargus.mapper.ScanTaskMapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -167,14 +168,19 @@ public class AiSuggestionService {
         // issue_level 是字符串列，字母序 ≠ 严重度序（INFO 会排在 MAJOR 前面），
         // 改用 severity 秩排序（BLOCKER=5 … INFO=1），保证高严重度优先增强
         qw.orderByDesc("severity").orderByAsc("id");
-        List<ScanIssue> pending = scanIssueMapper.selectList(qw);
+        // 只取前 LIMIT+1 条（含 CLOB 的实体），总数走 COUNT；否则大任务会把全部待增强
+        // 问题的 description/code_snippet 读进内存，实际只消费前 50 条
+        Page<ScanIssue> pendingPage = scanIssueMapper.selectPage(
+                new Page<>(1, DEEP_REVIEW_LIMIT + 1), qw);
+        List<ScanIssue> pending = pendingPage.getRecords();
+        long pendingTotal = pendingPage.getTotal();
 
         Progress progress = new Progress();
         progress.setRunning(true);
-        progress.setTotal(Math.min(pending.size(), DEEP_REVIEW_LIMIT));
+        progress.setTotal((int) Math.min(pendingTotal, DEEP_REVIEW_LIMIT));
         progress.setDone(0);
         progress.setFailed(0);
-        progress.setSkipped(Math.max(0, pending.size() - DEEP_REVIEW_LIMIT));
+        progress.setSkipped((int) Math.max(0, pendingTotal - DEEP_REVIEW_LIMIT));
         progress.setStartedAt(LocalDateTime.now());
         if (pending.isEmpty()) {
             progress.setRunning(false);
@@ -232,6 +238,11 @@ public class AiSuggestionService {
             }
         }
         return set;
+    }
+
+    /** 是否有深度评审任务在跑（数据库切换守卫用）。 */
+    public boolean hasRunningJobs() {
+        return jobs.values().stream().anyMatch(Progress::isRunning);
     }
 
     public Progress getProgress(Long taskId) {

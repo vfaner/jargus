@@ -77,17 +77,7 @@ public class SystemOutChecker extends AbstractLocalChecker {
      * 判断是否是测试代码文件（src/test 目录或 *Test/*Tests/*TestCase/*IT 命名）
      */
     private boolean isTestFile(String filePath) {
-        if (filePath == null || filePath.isEmpty()) {
-            return false;
-        }
-        String normalized = filePath.replace('\\', '/');
-        if (normalized.contains("/src/test/") || normalized.contains("/test/")) {
-            return true;
-        }
-        int slash = normalized.lastIndexOf('/');
-        String fileName = slash >= 0 ? normalized.substring(slash + 1) : normalized;
-        return fileName.endsWith("Test.java") || fileName.endsWith("Tests.java")
-                || fileName.endsWith("TestCase.java") || fileName.endsWith("IT.java");
+        return com.qqmu.jargus.util.TestFileDetector.isTestPath(filePath);
     }
 
     /**

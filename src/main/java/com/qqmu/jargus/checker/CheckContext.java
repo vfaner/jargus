@@ -78,8 +78,6 @@ public class CheckContext {
      * 是否是测试文件
      */
     public boolean isTestFile() {
-        if (currentFilePath == null) return false;
-        return currentFilePath.contains("/test/") || currentFilePath.contains("\\test\\")
-                || currentFilePath.endsWith("Test.java") || currentFilePath.endsWith("Tests.java");
+        return com.qqmu.jargus.util.TestFileDetector.isTestPath(currentFilePath);
     }
 }

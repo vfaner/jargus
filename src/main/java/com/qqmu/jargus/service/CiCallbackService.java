@@ -9,10 +9,10 @@ import com.qqmu.jargus.mapper.CiTriggerConfigMapper;
 import com.qqmu.jargus.mapper.ScanIssueMapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.net.URI;
@@ -23,8 +23,10 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * CI 回调服务：扫描完成后回写代码平台
@@ -52,9 +54,7 @@ public class CiCallbackService {
     private final QualityGateService qualityGateService;
     private final ScanIssueMapper scanIssueMapper;
     private final ObjectMapper objectMapper;
-
-    @Value("${app.webhook-base-url:http://localhost:8080}")
-    private String webhookBaseUrl;
+    private final com.qqmu.jargus.util.WebhookUrlResolver webhookUrlResolver;
 
     private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
@@ -351,6 +351,138 @@ public class CiCallbackService {
         };
     }
 
+    // ---------------------------------------------------------------- 增量扫描
+
+    /**
+     * 拉取本次 MR/PR 的变更文件列表（增量扫描用）。
+     *
+     * @return {@code null} 表示无法获取（调用方回退全量）；空集合表示确实没有变更文件
+     */
+    public Set<String> fetchChangedFiles(CiTriggerConfig config, String platform,
+                                         String ownerRepo, String mrPrId, String token) {
+        if (ownerRepo == null || mrPrId == null || mrPrId.isBlank()
+                || token == null || token.isBlank()) {
+            log.info("增量扫描缺少仓库坐标/MR 编号/令牌，回退全量: ownerRepo={}, mrPrId={}",
+                    ownerRepo, mrPrId);
+            return null;
+        }
+        String api = apiBase(platform, config.getPlatformUrl());
+        switch (platform) {
+            case "GITLAB" -> {
+                JsonNode root = getJson(api + "/projects/" + encodeProjectPath(ownerRepo)
+                                + "/merge_requests/" + mrPrId + "/changes",
+                        gitlabHeaders(token), "MR/PR 变更文件");
+                if (root == null) {
+                    return null;
+                }
+                // 变更文件过多时 GitLab 会截断并置 overflow=true，此时增量结果不可信，回退全量
+                if (root.path("overflow").asBoolean(false)) {
+                    log.warn("GitLab MR 变更文件过多（overflow），增量不可用，回退全量");
+                    return null;
+                }
+                JsonNode list = root.path("changes");
+                if (!list.isArray()) {
+                    return null;
+                }
+                Set<String> files = new HashSet<>();
+                collectChangedPaths(list, files);
+                return files;
+            }
+            case "GITHUB" -> {
+                // 单页最多 100 个文件；任何一页失败或超过 5 页（500 个）都回退全量，
+                // 不能拿不完整的列表给出“干净”结论
+                Set<String> files = new HashSet<>();
+                for (int page = 1; page <= 5; page++) {
+                    JsonNode root = getJson(api + "/repos/" + encodePath(ownerRepo)
+                                    + "/pulls/" + mrPrId + "/files?per_page=100&page=" + page,
+                            githubHeaders(token), "MR/PR 变更文件");
+                    if (root == null) {
+                        return null;
+                    }
+                    if (!root.isArray() || root.isEmpty()) {
+                        return files;
+                    }
+                    collectChangedPaths(root, files);
+                    if (root.size() < 100) {
+                        return files;
+                    }
+                }
+                log.warn("GitHub PR 变更文件超过 500 个，增量列表不完整，回退全量");
+                return null;
+            }
+            case "GITEE" -> {
+                // Gitee 同样分页；任何失败或超过 5 页都回退全量
+                Set<String> files = new HashSet<>();
+                for (int page = 1; page <= 5; page++) {
+                    JsonNode root = getJson(api + "/repos/" + encodePath(ownerRepo)
+                                    + "/pulls/" + mrPrId + "/files?per_page=100&page=" + page
+                                    + "&access_token="
+                                    + URLEncoder.encode(token, StandardCharsets.UTF_8),
+                            plainJsonHeaders(), "MR/PR 变更文件");
+                    if (root == null) {
+                        return null;
+                    }
+                    JsonNode list = root.isArray() ? root : root.path("files");
+                    if (!list.isArray() || list.isEmpty()) {
+                        return files;
+                    }
+                    collectChangedPaths(list, files);
+                    if (list.size() < 100) {
+                        return files;
+                    }
+                }
+                log.warn("Gitee PR 变更文件超过 500 个，增量列表不完整，回退全量");
+                return null;
+            }
+            default -> {
+                return null;
+            }
+        }
+    }
+
+    /** 从文件列表节点收集路径：GitHub/Gitee 用 filename，GitLab changes 用 new_path。 */
+    private static void collectChangedPaths(JsonNode list, Set<String> files) {
+        for (JsonNode node : list) {
+            String path = node.path("filename").asText(null);
+            if (path == null || path.isBlank()) {
+                // GitLab 删除文件只有 old_path，没有可扫描的新文件；保留 new_path 即可
+                path = node.path("new_path").asText(null);
+            }
+            if (path != null && !path.isBlank()) {
+                files.add(path);
+            }
+        }
+    }
+
+    /** 日志里隐藏 access_token 等查询参数，避免令牌落盘。 */
+    private static String maskUrl(String url) {
+        if (url == null) {
+            return null;
+        }
+        return url.replaceAll("(?i)(access_token=)[^&]*", "$1***");
+    }
+
+    private JsonNode getJson(String url, Map<String, String> headers, String what) {
+        try {
+            HttpRequest.Builder builder = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(15))
+                    .GET();
+            headers.forEach(builder::header);
+            HttpResponse<String> response = HTTP_CLIENT.send(builder.build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                return objectMapper.readTree(response.body());
+            }
+            log.warn("{} 获取失败: {} -> {} {}", what, maskUrl(url), response.statusCode(),
+                    truncate(response.body(), 200));
+            return null;
+        } catch (Exception e) {
+            log.warn("{} 请求异常: {} - {}", what, maskUrl(url), e.getMessage());
+            return null;
+        }
+    }
+
     // ---------------------------------------------------------------- HTTP 基础
 
     private void postJson(String url, Map<String, ?> body, Map<String, String> headers, String what) {
@@ -370,7 +502,7 @@ public class CiCallbackService {
                         truncate(response.body(), 200));
             }
         } catch (Exception e) {
-            log.warn("{} 请求异常: {} - {}", what, url, e.getMessage());
+            log.warn("{} 请求异常: {} - {}", what, maskUrl(url), e.getMessage());
         }
     }
 
@@ -462,7 +594,7 @@ public class CiCallbackService {
         if (resultUrl == null || resultUrl.isBlank()) {
             resultUrl = record.getTaskId() != null ? "/scan/result/" + record.getTaskId() : "/ci";
         }
-        return webhookBaseUrl + resultUrl;
+        return webhookUrlResolver.resolveBase(null, false) + resultUrl;
     }
 
     private String sanitizeCommitId(String commitId) {

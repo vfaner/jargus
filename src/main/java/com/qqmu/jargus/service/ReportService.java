@@ -559,8 +559,14 @@ public class ReportService {
     private boolean isStaleReport(File file, Long taskId, Map<Long, LocalDateTime> lastAiByTask) throws Exception {
         if (file.getName().endsWith(".html")) {
             try {
-                String content = Files.readString(file.toPath(), StandardCharsets.UTF_8);
-                if (!content.substring(0, Math.min(content.length(), 4096)).contains(REPORT_CACHE_MARKER)) {
+                // 只需检查头部 4KB 的版本标记，不必把整份 HTML 读进内存
+                byte[] head = new byte[4096];
+                int read;
+                try (java.io.InputStream in = Files.newInputStream(file.toPath())) {
+                    read = in.readNBytes(head, 0, head.length);
+                }
+                String content = new String(head, 0, read, StandardCharsets.UTF_8);
+                if (!content.contains(REPORT_CACHE_MARKER)) {
                     return true;
                 }
             } catch (Exception e) {

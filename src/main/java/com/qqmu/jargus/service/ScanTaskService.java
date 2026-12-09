@@ -26,7 +26,9 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -60,6 +62,11 @@ public class ScanTaskService {
     private static final int MAX_UNZIP_ENTRIES = 20000;
     /** ZIP 炸弹熔断：解压后总字节上限（multipart 入口 100MB，高压缩比可放大数十倍） */
     private static final long MAX_UNZIP_BYTES = 512L * 1024 * 1024;
+    /** ZIP 炸弹熔断：单条目解压上限（单个源码文件不可能有 64MB） */
+    private static final long MAX_ENTRY_UNZIP_BYTES = 64L * 1024 * 1024;
+
+    /** 正在执行 AI 后台阶段的任务（此阶段任务状态已是 SUCCESS，数据库里查不到） */
+    private final Set<Long> activeAiPhases = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private final ScanTaskMapper scanTaskMapper;
     private final ScanIssueMapper scanIssueMapper;
@@ -92,6 +99,7 @@ public class ScanTaskService {
         try {
             Files.writeString(javaFile, code, StandardCharsets.UTF_8);
         } catch (IOException e) {
+            FileUtils.deleteRecursively(taskDir);
             throw new RuntimeException("保存代码失败: " + e.getMessage(), e);
         }
 
@@ -117,8 +125,13 @@ public class ScanTaskService {
         task.setCreatedAt(LocalDateTime.now());
         task.setUpdatedAt(LocalDateTime.now());
 
-        scanTaskMapper.insert(task);
-        return task;
+        try {
+            scanTaskMapper.insert(task);
+            return task;
+        } catch (RuntimeException e) {
+            FileUtils.deleteRecursively(taskDir);
+            throw e;
+        }
     }
 
     /**
@@ -138,6 +151,7 @@ public class ScanTaskService {
             log.info("解压完成, 共 {} 个文件", fileCount);
         } catch (IOException e) {
             log.error("解压文件失败", e);
+            FileUtils.deleteRecursively(taskDir);
             throw new RuntimeException("解压文件失败: " + e.getMessage(), e);
         }
 
@@ -163,8 +177,13 @@ public class ScanTaskService {
         task.setCreatedAt(LocalDateTime.now());
         task.setUpdatedAt(LocalDateTime.now());
 
-        scanTaskMapper.insert(task);
-        return task;
+        try {
+            scanTaskMapper.insert(task);
+            return task;
+        } catch (RuntimeException e) {
+            FileUtils.deleteRecursively(taskDir);
+            throw e;
+        }
     }
 
     /**
@@ -176,14 +195,27 @@ public class ScanTaskService {
                                              boolean includeTestCode, boolean enableAiReview,
                                              boolean skipUnitTest,
                                              boolean notifyEnabled, String notifyRecipientIds) {
+        return createFromLocalDirectory(existingSource, taskName, projectName, includeTestCode,
+                enableAiReview, skipUnitTest, notifyEnabled, notifyRecipientIds, null);
+    }
+
+    /**
+     * @param includeRelativePaths 非 null 时为增量模式：只拷贝这些仓库相对路径 + 构建/环境描述文件
+     */
+    public ScanTask createFromLocalDirectory(Path existingSource, String taskName, String projectName,
+                                             boolean includeTestCode, boolean enableAiReview,
+                                             boolean skipUnitTest,
+                                             boolean notifyEnabled, String notifyRecipientIds,
+                                             Set<String> includeRelativePaths) {
         Path taskDir = createTaskDirectory();
         Path sourceDir = taskDir.resolve("src");
         try {
             Files.createDirectories(sourceDir);
             // copyDirectory 已跳过 .git/.svn/.hg 等 VCS 元数据
-            copyDirectory(existingSource, sourceDir);
+            copyDirectory(existingSource, sourceDir, includeRelativePaths);
         } catch (IOException e) {
             log.error("拷贝克隆源码到快照目录失败", e);
+            FileUtils.deleteRecursively(taskDir);
             throw new RuntimeException("拷贝克隆源码失败: " + e.getMessage(), e);
         }
 
@@ -191,6 +223,7 @@ public class ScanTaskService {
         task.setTaskName(taskName != null ? taskName : "CI 代码扫描");
         task.setProjectName(projectName);
         task.setSourceType("CI");
+        task.setScanScope(includeRelativePaths != null ? "INCREMENTAL" : "FULL");
         task.setStatus("PENDING");
         task.setIncludeTestCode(includeTestCode);
         task.setEnableAiReview(enableAiReview);
@@ -209,20 +242,38 @@ public class ScanTaskService {
         task.setCreatedAt(LocalDateTime.now());
         task.setUpdatedAt(LocalDateTime.now());
 
-        scanTaskMapper.insert(task);
-        return task;
+        try {
+            scanTaskMapper.insert(task);
+            return task;
+        } catch (RuntimeException e) {
+            FileUtils.deleteRecursively(taskDir);
+            throw e;
+        }
     }
 
     /** 递归拷目录（跳过不存在的源、保留文件属性；跳过 .git 等 VCS 元数据，大仓库可省上百 MB）。 */
     private void copyDirectory(Path src, Path dst) throws IOException {
+        copyDirectory(src, dst, null);
+    }
+
+    /**
+     * 递归拷贝；{@code include} 非 null 时只拷变更文件 + 构建/环境描述文件（增量扫描）。
+     * 目录本身不单独判断，子文件命中时会自动创建父目录。
+     */
+    private void copyDirectory(Path src, Path dst, Set<String> include) throws IOException {
         if (!Files.exists(src)) {
             return;
         }
         try (var walk = Files.walk(src)) {
             walk.forEach(p -> {
                 try {
+                    Path rel = src.relativize(p);
                     // 跳过 .git 目录及其全部内容（relativize 段含 .git 即整个子树）
-                    if (isVcsMetadata(src.relativize(p))) {
+                    if (isVcsMetadata(rel)) {
+                        return;
+                    }
+                    if (!Files.isDirectory(p)
+                            && !shouldIncludeForIncremental(rel.toString().replace(File.separatorChar, '/'), include)) {
                         return;
                     }
                     // 跳过符号链接：git 仓库可携带指向本机任意文件的链接，跟随复制会把
@@ -245,6 +296,28 @@ public class ScanTaskService {
         }
     }
 
+    /**
+     * 增量模式包含规则：变更文件本身 + 构建/环境描述文件。
+     * 后者供环境分析（pom/gradle）与依赖漏洞扫描使用，不属于变更但必须带上。
+     */
+    static boolean shouldIncludeForIncremental(String relPath, Set<String> include) {
+        if (include == null) {
+            return true;
+        }
+        String p = relPath == null ? "" : relPath.replace('\\', '/');
+        if (include.contains(p)) {
+            return true;
+        }
+        String name = p.substring(p.lastIndexOf('/') + 1);
+        return name.equals("pom.xml")
+                || name.equals("build.gradle") || name.equals("build.gradle.kts")
+                || name.equals("settings.gradle") || name.equals("settings.gradle.kts")
+                || name.equals("gradle.properties")
+                || name.equals("mvnw") || name.equals("mvnw.cmd")
+                || name.equals("gradlew") || name.equals("gradlew.bat")
+                || p.startsWith(".mvn/") || p.startsWith("gradle/");
+    }
+
     /** 相对路径中任一段是 .git/.svn/.hg 即视为 VCS 元数据。 */
     private boolean isVcsMetadata(Path rel) {
         for (Path seg : rel) {
@@ -265,6 +338,7 @@ public class ScanTaskService {
         if (task == null) {
             throw new RuntimeException("任务不存在");
         }
+        ensureNoActiveAiPhase(taskId);
         if ("PENDING".equals(task.getStatus()) || "RUNNING".equals(task.getStatus())) {
             throw new RuntimeException("任务正在排队或扫描中，请等待完成后再重新上传");
         }
@@ -272,18 +346,31 @@ public class ScanTaskService {
         // 先解压到新目录，成功后再删旧快照：解压失败时不丢原有代码
         Path taskDir = createTaskDirectory();
         Path sourceDir = taskDir.resolve("src");
+        // 条件更新抢占：并发双击时只有一个请求能进入解压/清空流程
+        String previousStatus = task.getStatus();
+        if (!tryClaimForRun(taskId)) {
+            FileUtils.deleteRecursively(taskDir);
+            throw new RuntimeException("任务正在排队或扫描中，请等待完成后再重新上传");
+        }
         try {
             Files.createDirectories(sourceDir);
             int fileCount = unzip(zipData, sourceDir);
             log.info("重新上传解压完成: taskId={}, 共 {} 个文件", taskId, fileCount);
         } catch (IOException e) {
             FileUtils.deleteRecursively(taskDir);
+            restoreStatus(taskId, previousStatus);
             throw new RuntimeException("解压文件失败: " + e.getMessage(), e);
         }
 
-        deleteOldSnapshot(task.getSnapshotPath());
-
-        clearResultsAndReset(taskId, sourceDir.toAbsolutePath().toString(), "ZIP");
+        try {
+            deleteOldSnapshot(task.getSnapshotPath());
+            clearResultsAndReset(taskId, sourceDir.toAbsolutePath().toString(), "ZIP");
+        } catch (RuntimeException e) {
+            // 抢占成功后任何一步失败都要把状态还回去，否则任务永远卡在 PENDING
+            FileUtils.deleteRecursively(taskDir);
+            restoreStatus(taskId, previousStatus);
+            throw e;
+        }
 
         task.setSnapshotPath(sourceDir.toAbsolutePath().toString());
         task.setSourceType("ZIP");
@@ -302,6 +389,7 @@ public class ScanTaskService {
         if (task == null) {
             throw new RuntimeException("任务不存在");
         }
+        ensureNoActiveAiPhase(taskId);
         if ("PENDING".equals(task.getStatus()) || "RUNNING".equals(task.getStatus())) {
             throw new RuntimeException("任务正在排队或扫描中，请等待完成后再修改");
         }
@@ -336,6 +424,7 @@ public class ScanTaskService {
         if (task == null) {
             throw new RuntimeException("任务不存在");
         }
+        ensureNoActiveAiPhase(taskId);
         if ("PENDING".equals(task.getStatus()) || "RUNNING".equals(task.getStatus())) {
             throw new RuntimeException("任务正在排队或扫描中，请等待完成后再重跑");
         }
@@ -344,7 +433,17 @@ public class ScanTaskService {
                 || !Files.exists(Paths.get(task.getSnapshotPath()))) {
             throw new RuntimeException("源文件已不存在，请改用「重新上传扫描」");
         }
-        clearResultsAndReset(taskId, null, null);
+        String previousStatus = task.getStatus();
+        if (!tryClaimForRun(taskId)) {
+            throw new RuntimeException("任务正在排队或扫描中，请等待完成后再重跑");
+        }
+        try {
+            clearResultsAndReset(taskId, null, null);
+        } catch (RuntimeException e) {
+            // 抢占成功但清空结果失败：恢复原状态，避免永久卡 PENDING
+            restoreStatus(taskId, previousStatus);
+            throw e;
+        }
         task.setStatus("PENDING");
         return task;
     }
@@ -388,8 +487,35 @@ public class ScanTaskService {
         scanTaskMapper.update(null, uw);
     }
 
+    /**
+     * 条件更新抢占任务：只有状态不是 PENDING/RUNNING 才成功。
+     * 并发双击 rerun/rescan 时只有一个请求能抢到，避免同一快照被扫描两次。
+     */
+    private boolean tryClaimForRun(Long taskId) {
+        return scanTaskMapper.update(null, new UpdateWrapper<ScanTask>()
+                .eq("id", taskId)
+                .notIn("status", "PENDING", "RUNNING")
+                .set("status", "PENDING")
+                .set("updated_at", LocalDateTime.now())) > 0;
+    }
+
+    private void restoreStatus(Long taskId, String status) {
+        scanTaskMapper.update(null, new UpdateWrapper<ScanTask>()
+                .eq("id", taskId)
+                .set("status", status)
+                .set("updated_at", LocalDateTime.now()));
+    }
+
     private static String blankToNull(String s) {
         return s == null || s.trim().isEmpty() ? null : s.trim();
+    }
+
+    /** 扫描入队被拒时释放快照目录（任务记录保留，用于展示失败原因）。 */
+    public void discardSnapshot(Long taskId) {
+        ScanTask task = scanTaskMapper.selectById(taskId);
+        if (task != null) {
+            deleteOldSnapshot(task.getSnapshotPath());
+        }
     }
 
     /**
@@ -402,6 +528,7 @@ public class ScanTaskService {
         if (task == null) {
             throw new RuntimeException("任务不存在");
         }
+        ensureNoActiveAiPhase(taskId);
         if ("PENDING".equals(task.getStatus()) || "RUNNING".equals(task.getStatus())) {
             throw new RuntimeException("任务正在排队或扫描中，请等待完成后再删除");
         }
@@ -440,7 +567,7 @@ public class ScanTaskService {
     public void executeScanAsync(Long taskId) {
         try {
             executeScan(taskId);
-        } catch (Exception e) {
+        } catch (Throwable e) {
             log.error("扫描任务执行失败: taskId={}", taskId, e);
             updateTaskStatus(taskId, "FAILED", e.getMessage());
         }
@@ -454,19 +581,32 @@ public class ScanTaskService {
         // 慢模型），AI 后补问题不回写 CI（同深度评审口径）
         boolean aiPhasePending = "SUCCESS".equals(status) && latest != null
                 && Boolean.TRUE.equals(latest.getEnableAiReview());
-        try {
-            ciTriggerService.syncRecordByTaskId(taskId, status);
-        } catch (Exception e) {
-            log.warn("回写 CI 记录状态失败: taskId={}, err={}", taskId, e.getMessage());
-        }
-        // CI 回调：commit status + MR/PR 自动回评（非 CI 任务无记录，直接返回；内部吞异常）
-        ciCallbackService.onScanCompleted(taskId, status);
+        // 先登记再发 CI 回调：回调可能耗时数十秒，这段窗口内 AI 阶段已属于“在途”，
+        // 重跑/删除/切库守卫必须能看到它
         if (aiPhasePending) {
-            // 邮件延迟到 AI 后台阶段结束后发（协调线程 finally 统一发，跳过/异常场景也发）
-            startAiPhaseAsync(taskId, status);
-        } else {
-            // 邮件通知：任务开启 notifyEnabled 时发送报告邮件（内部吞异常，绝不影响扫描结果与 CI 回写）
-            mailNotifyService.onScanCompleted(taskId, status);
+            activeAiPhases.add(taskId);
+        }
+        boolean aiPhaseStarted = false;
+        try {
+            try {
+                ciTriggerService.syncRecordByTaskId(taskId, status);
+            } catch (Exception e) {
+                log.warn("回写 CI 记录状态失败: taskId={}, err={}", taskId, e.getMessage());
+            }
+            // CI 回调：commit status + MR/PR 自动回评（非 CI 任务无记录，直接返回；内部吞异常）
+            ciCallbackService.onScanCompleted(taskId, status);
+            if (aiPhasePending) {
+                // 邮件延迟到 AI 后台阶段结束后发（协调线程 finally 统一发，跳过/异常场景也发）
+                startAiPhaseAsync(taskId, status);
+                aiPhaseStarted = true;
+            } else {
+                // 邮件通知：任务开启 notifyEnabled 时发送报告邮件（内部吞异常，绝不影响扫描结果与 CI 回写）
+                mailNotifyService.onScanCompleted(taskId, status);
+            }
+        } finally {
+            if (aiPhasePending && !aiPhaseStarted) {
+                activeAiPhases.remove(taskId);
+            }
         }
     }
 
@@ -486,6 +626,8 @@ public class ScanTaskService {
 
         try {
             Path sourcePath = Paths.get(task.getSnapshotPath());
+            // 增量快照只含变更文件：跨文件检查（调用图/重复代码/依赖/单测）没有完整上下文，必须跳过
+            boolean incremental = "INCREMENTAL".equalsIgnoreCase(task.getScanScope());
 
             // 1. 环境检测
             log.info("开始环境检测...");
@@ -495,8 +637,9 @@ public class ScanTaskService {
             task.setTotalFiles(projectInfo.getJavaFileCount());
             task.setTotalLines(projectInfo.getTotalLines());
 
-            // 2. 执行单元测试（可选）
-            if (!Boolean.TRUE.equals(task.getSkipUnitTest())
+            // 2. 执行单元测试（可选；增量快照不完整，不能编译/跑测试）
+            if (!incremental
+                    && !Boolean.TRUE.equals(task.getSkipUnitTest())
                     && projectInfo.getBuildTool() != null
                     && !"NONE".equals(projectInfo.getBuildTool())) {
                 log.info("开始执行单元测试...");
@@ -516,7 +659,8 @@ public class ScanTaskService {
                     Boolean.TRUE.equals(task.getIncludeTestCode()),
                     taskId,
                     task.getJdkVersion(),
-                    task.getSpringBootVersion()
+                    task.getSpringBootVersion(),
+                    incremental
             );
 
             // 保存问题到数据库（同文件同规则的多个命中点合并为一条，自动应用忽略规则）。
@@ -555,8 +699,7 @@ public class ScanTaskService {
             task.setInfoCount(infoCount);
             task.setAiIssueCount(aiIssueCount);
             task.setTotalIssues(blockerCount + criticalCount + majorCount + minorCount + infoCount);
-            task.setTotalFiles(countJavaFiles(sourcePath));
-            task.setTotalLines(countLines(sourcePath));
+            // totalFiles/totalLines 在扫描开始时已由 ProjectInfo 写入，这里不再整树重读统计
             task.setDurationSeconds(Duration.between(
                     task.getStartedAt(), LocalDateTime.now()
             ).getSeconds());
@@ -566,9 +709,26 @@ public class ScanTaskService {
             log.info("扫描任务完成: taskId={}, 原始命中={}, 合并后问题={}",
                     taskId, issues.size(), savedIssues.size());
 
-        } catch (Exception e) {
+        } catch (Throwable e) {
+            // Error（JavaParser AssertionError / 深层递归 StackOverflowError）同样要把任务置 FAILED，
+            // 否则状态永远停在 RUNNING，既不能重跑也不能删
             log.error("扫描任务失败: taskId={}", taskId, e);
             updateTaskStatus(taskId, "FAILED", e.getMessage());
+            if (e instanceof VirtualMachineError ve) {
+                throw ve;
+            }
+        }
+    }
+
+    /** 是否有后台写入任务在途：AI 后台阶段（任务状态已是 SUCCESS）或深度评审 job。 */
+    public boolean hasActiveBackgroundWork() {
+        return !activeAiPhases.isEmpty() || aiSuggestionService.hasRunningJobs();
+    }
+
+    /** 单任务仍在 AI 后台阶段时拒绝重跑/删除（此阶段状态已是 SUCCESS，查库发现不了）。 */
+    private void ensureNoActiveAiPhase(Long taskId) {
+        if (activeAiPhases.contains(taskId)) {
+            throw new RuntimeException("该任务正在进行 AI 评审，请等待完成后再操作");
         }
     }
 
@@ -580,6 +740,7 @@ public class ScanTaskService {
      * 跳过/异常时回退 finally 立即发，任何路径都不漏发。
      */
     private void startAiPhaseAsync(Long taskId, String status) {
+        activeAiPhases.add(taskId);
         Thread coordinator = new Thread(() -> {
             long start = System.currentTimeMillis();
             try {
@@ -591,9 +752,12 @@ public class ScanTaskService {
                             task.getJdkVersion(), task.getSpringBootVersion(),
                             (file, issues) -> persistAiIssues(taskId, sourceRoot, issues));
                 }
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 log.warn("AI 评审后台阶段异常: taskId={}, err={}", taskId, e.getMessage());
             } finally {
+                activeAiPhases.remove(taskId);
+                // 逐文件增量刷新可能被并发覆盖，阶段结束统一重算一次，保证计数与问题表一致
+                refreshTaskIssueStats(taskId);
                 // 阶段期间打开过预览的任务会把不含 AI 发现的报告缓存下去，统一清掉
                 reportService.purgeReportCache(taskId);
                 log.info("AI 评审后台阶段结束: taskId={}, 耗时 {} ms",
@@ -609,7 +773,7 @@ public class ScanTaskService {
         coordinator.start();
     }
 
-    /** AI 阶段单文件结果落库并刷新任务统计；任务已被删除则静默丢弃 */
+    /** AI 阶段单文件结果落库；统计由阶段结束统一重算（逐文件重算会并发互相覆盖且 O(文件数×问题数)）。 */
     private void persistAiIssues(Long taskId, Path sourceRoot, List<CheckIssue> issues) {
         if (issues == null || issues.isEmpty()) {
             return;
@@ -618,17 +782,17 @@ public class ScanTaskService {
             return;
         }
         saveIssues(taskId, issues, sourceRoot.toAbsolutePath().toString());
-        refreshTaskIssueStats(taskId);
     }
 
     /**
      * 按库中未忽略问题重算任务计数列（AI 增量落库后调用）。
      * 门禁评分由计数实时推导（QualityGateService），无需单独维护。
      */
-    private void refreshTaskIssueStats(Long taskId) {
+    public void refreshTaskIssueStats(Long taskId) {
         // 两次 GROUP BY 取代全 CLOB 实体重读：问题上万条时省大量内存与 SQL 往返
         // 1) 按五级分组计数
         Map<String, Long> levelCounts = new HashMap<>();
+        boolean countsOk = true;
         try {
             List<Map<String, Object>> rows = scanIssueMapper.selectMaps(
                     new QueryWrapper<ScanIssue>()
@@ -648,7 +812,8 @@ public class ScanTaskService {
                 }
                 if (lv != null) levelCounts.put(lv, c);
             }
-        } catch (Exception e) {
+        } catch (Throwable e) {
+            countsOk = false;
             log.warn("重算任务 {} 等级分布失败: {}", taskId, e.getMessage());
         }
         // 2) AI 生成问题计数（is_ai_generated=true 单独一次 COUNT，不随五级分组）
@@ -660,8 +825,13 @@ public class ScanTaskService {
                             .eq("is_ignored", false)
                             .eq("is_ai_generated", true));
             ai = aiCount != null ? aiCount : 0L;
-        } catch (Exception e) {
+        } catch (Throwable e) {
+            countsOk = false;
             log.warn("重算任务 {} AI 问题计数失败: {}", taskId, e.getMessage());
+        }
+        if (!countsOk) {
+            // 查询失败时保留旧计数：写入全 0 会让仪表盘/历史页永久失真
+            return;
         }
         int blocker = levelCounts.getOrDefault("BLOCKER", 0L).intValue();
         int critical = levelCounts.getOrDefault("CRITICAL", 0L).intValue();
@@ -755,14 +925,27 @@ public class ScanTaskService {
         return saved;
     }
 
+    /**
+     * 规则元数据短缓存：AI 阶段每个文件落库都会读一次全表，60 秒内复用同一份查询结果。
+     * 规则修改最迟 60 秒后生效，对评审结果展示影响可忽略。
+     */
+    private volatile Map<String, ReviewRule> ruleMetaCache;
+    private volatile long ruleMetaCacheAtMs;
+
     /** 规则元数据按规则码索引（opt-in：无规则行的码跟随检查器默认） */
     private Map<String, ReviewRule> loadRuleMeta() {
+        Map<String, ReviewRule> cachedMeta = ruleMetaCache;
+        if (cachedMeta != null && System.currentTimeMillis() - ruleMetaCacheAtMs < 60_000L) {
+            return cachedMeta;
+        }
         Map<String, ReviewRule> meta = new HashMap<>();
         for (ReviewRule rule : reviewRuleService.listAll()) {
             if (rule.getRuleCode() != null) {
                 meta.put(rule.getRuleCode(), rule);
             }
         }
+        ruleMetaCache = meta;
+        ruleMetaCacheAtMs = System.currentTimeMillis();
         return meta;
     }
 
@@ -1010,9 +1193,32 @@ public class ScanTaskService {
                         throw new IOException("ZIP 条目数超过上限（" + MAX_UNZIP_ENTRIES + "）");
                     }
                     Files.createDirectories(entryPath.getParent());
-                    totalBytes += Files.copy(zis, entryPath, StandardCopyOption.REPLACE_EXISTING);
-                    if (totalBytes > MAX_UNZIP_BYTES) {
-                        throw new IOException("ZIP 解压总量超过上限（" + (MAX_UNZIP_BYTES / 1024 / 1024) + "MB）");
+                    // 边读边累计并限流：Files.copy 要等整个条目写完才返回字节数，
+                    // 一个高压缩比条目可以在返回前把磁盘写满
+                    long entryBytes = 0;
+                    byte[] buffer = new byte[8192];
+                    try (OutputStream os = Files.newOutputStream(entryPath)) {
+                        int read;
+                        while ((read = zis.read(buffer)) > 0) {
+                            entryBytes += read;
+                            totalBytes += read;
+                            if (entryBytes > MAX_ENTRY_UNZIP_BYTES) {
+                                throw new IOException("ZIP 单条目解压超过上限（"
+                                        + (MAX_ENTRY_UNZIP_BYTES / 1024 / 1024) + "MB）");
+                            }
+                            if (totalBytes > MAX_UNZIP_BYTES) {
+                                throw new IOException("ZIP 解压总量超过上限（"
+                                        + (MAX_UNZIP_BYTES / 1024 / 1024) + "MB）");
+                            }
+                            os.write(buffer, 0, read);
+                        }
+                    } catch (IOException e) {
+                        try {
+                            Files.deleteIfExists(entryPath);
+                        } catch (IOException ignored) {
+                            // 删除失败交给任务目录整体清理
+                        }
+                        throw e;
                     }
                     count++;
                 }
@@ -1020,24 +1226,6 @@ public class ScanTaskService {
             }
         }
         return count;
-    }
-
-    private int countJavaFiles(Path dir) {
-        return (int) codeParseService.findJavaFiles(dir, true).size();
-    }
-
-    private int countLines(Path dir) {
-        List<Path> files = codeParseService.findJavaFiles(dir, true);
-        int total = 0;
-        for (Path file : files) {
-            // Files.lines 的解码异常在终结操作时以 UncheckedIOException 抛出
-            try (Stream<String> lines = Files.lines(file)) {
-                total += (int) lines.count();
-            } catch (IOException | UncheckedIOException ignored) {
-                // 非 UTF-8/二进制文件跳过，不能让一个坏文件搞挂整个任务
-            }
-        }
-        return total;
     }
 
 }

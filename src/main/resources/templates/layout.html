@@ -647,9 +647,14 @@
             rerunBtn.title = snapshotOk ? '' : UI.t('scan.editRerunDisabled');
         }
 
+        // 编辑弹窗请求序号：连续点两条任务的“编辑”时，丢弃先发后到的响应，
+        // 避免把 A 的任务名/选项写进当前已指向 B 的弹窗
+        var editRequestSeq = 0;
+
         document.addEventListener('click', function (e) {
             var btn = e.target.closest('[data-edit-id]');
             if (!btn) return;
+            var reqSeq = ++editRequestSeq;
             taskId = btn.getAttribute('data-edit-id');
             Promise.all([
                 UI.api.get('/api/scans/' + taskId),
@@ -657,6 +662,7 @@
                 UI.api.get('/api/mail/senders/notify-available').catch(function () { return { available: true }; }),
                 UI.api.get('/api/issues/ai/available').catch(function () { return { available: true }; })
             ]).then(function (res) {
+                if (reqSeq !== editRequestSeq) return;
                 var t = res[0] || {};
                 mailOk = !(res[2] && res[2].available === false);
                 aiOk = !(res[3] && res[3].available === false);
@@ -683,6 +689,7 @@
                 refreshState();
                 UI.openModal(MODAL);
             }).catch(function (err) {
+                if (reqSeq !== editRequestSeq) return;
                 UI.toast(String(err.message || err), 'danger');
             });
         });

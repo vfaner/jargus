@@ -102,6 +102,7 @@ CREATE TABLE scan_task (
     task_name NVARCHAR(256) NOT NULL,
     project_name NVARCHAR(256),
     source_type NVARCHAR(32) NOT NULL,
+    scan_scope NVARCHAR(16) DEFAULT 'FULL',
     status NVARCHAR(32) DEFAULT 'PENDING',
     total_files INT DEFAULT 0,
     total_lines INT DEFAULT 0,
@@ -234,6 +235,7 @@ CREATE TABLE ci_trigger_config (
     repo_username NVARCHAR(128),
     repo_token NVARCHAR(512),
     branch_filter NVARCHAR(256),
+    scan_mode NVARCHAR(16) DEFAULT 'FULL',
     skip_unit_test BIT DEFAULT 0,
     include_test_code BIT DEFAULT 0,
     enable_ai_review BIT DEFAULT 1,
@@ -320,21 +322,6 @@ CREATE TABLE remote_auth_config (
     is_enabled BIT DEFAULT 0,
     created_at DATETIME2 DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME2 DEFAULT CURRENT_TIMESTAMP
-);
-
--- ============================================================
--- 表 15: sys_oper_log (操作日志)
--- ============================================================
-CREATE TABLE sys_oper_log (
-    id BIGINT IDENTITY(1,1) PRIMARY KEY,
-    username NVARCHAR(64),
-    operation NVARCHAR(128),
-    method NVARCHAR(16),
-    params NVARCHAR(MAX),
-    ip NVARCHAR(64),
-    status NVARCHAR(16),
-    error_msg NVARCHAR(512),
-    created_at DATETIME2 DEFAULT CURRENT_TIMESTAMP
 );
 
 -- ============================================================
@@ -434,9 +421,8 @@ INSERT INTO llm_template (template_name, provider_name, protocol_type, base_url,
 
 -- 插入默认检查器配置
 INSERT INTO checker_config (checker_code, checker_name, checker_category, description, is_enabled, is_local, sort_order) VALUES
-('compilation', N'编译诊断', N'基础', N'使用 javax.tools 进行编译，获取编译错误和警告', 1, 1, 1),
 ('nullpointer', N'空指针检测', N'缺陷', N'基于AST分析潜在的空指针风险', 1, 1, 2),
-('unused_method', N'未使用方法检测', N'冗余', N'基于调用图分析未被调用的方法', 1, 1, 3),
+('unused_method', N'未使用方法检测', N'冗余', N'基于调用图分析未被调用的方法', 0, 1, 3),
 ('deprecated_method', N'废弃方法检测', N'兼容性', N'检测使用了 @Deprecated 注解的方法', 1, 1, 4),
 ('complexity', N'圈复杂度检测', N'质量', N'检测圈复杂度超标的方法', 1, 1, 5),
 ('naming', N'命名规范检查', N'风格', N'检查类、方法、变量命名是否符合规范', 1, 1, 6),
@@ -446,8 +432,6 @@ INSERT INTO checker_config (checker_code, checker_name, checker_category, descri
 ('resource_leak', N'资源泄露检测', N'缺陷', N'检测未正确关闭的资源', 1, 1, 10),
 ('security', N'安全漏洞检测', N'安全', N'检测常见的安全漏洞', 1, 1, 11),
 ('concurrency', N'并发问题检测', N'并发', N'检测多线程并发问题', 1, 1, 12),
-('performance', N'性能问题检测', N'性能', N'检测常见性能问题', 1, 1, 13),
-('spring_best_practice', N'Spring最佳实践', N'框架', N'检查Spring使用的最佳实践', 1, 1, 14),
 ('ai_semantic', N'AI语义评审', 'AI', N'使用AI进行语义级代码评审', 1, 0, 15),
 ('ai_security', N'AI安全评审', 'AI', N'使用AI进行安全漏洞深度分析', 1, 0, 16),
 ('ai_design', N'AI设计评审', 'AI', N'使用AI进行代码设计评审', 1, 0, 17),

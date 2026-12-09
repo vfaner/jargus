@@ -35,11 +35,6 @@ public class AiClientFactory {
         clientCache.clear();
     }
 
-    /** 失效单个配置对应的客户端（按 id 删除）。 */
-    public void evict(Long configId) {
-        if (configId != null) clientCache.remove(configId);
-    }
-
     /**
      * 获取当前激活的 AI 客户端
      *

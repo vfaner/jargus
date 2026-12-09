@@ -374,26 +374,18 @@ public class DatabaseConfigService {
         }
     }
 
+    /**
+     * 默认驱动类从 {@link #getDatabaseTypes()} 这一份注册表查，避免新增/改名数据库类型时
+     * 两处映射不同步（新建库选错驱动）。
+     */
     private String getDefaultDriverClass(String dbType) {
-        if (dbType == null) return "";
-        return switch (dbType.toUpperCase()) {
-            case "H2" -> "org.h2.Driver";
-            case "MYSQL", "TIDB", "GBASE8A" -> "com.mysql.cj.jdbc.Driver";
-            case "MARIADB" -> "org.mariadb.jdbc.Driver";
-            case "OCEANBASE" -> "com.oceanbase.jdbc.Driver";
-            case "ORACLE" -> "oracle.jdbc.OracleDriver";
-            case "POSTGRESQL" -> "org.postgresql.Driver";
-            case "OPENGAUSS" -> "org.opengauss.Driver";
-            case "DM" -> "dm.jdbc.driver.DmDriver";
-            case "KINGBASE" -> "com.kingbase8.Driver";
-            case "HIGHGO" -> "com.highgo.jdbc.Driver";
-            case "VASTBASE" -> "cn.com.vastbase.Driver";
-            case "YASHANDB" -> "com.yashandb.jdbc.Driver";
-            case "SQLSERVER" -> "com.microsoft.sqlserver.jdbc.SQLServerDriver";
-            case "DB2" -> "com.ibm.db2.jcc.DB2Driver";
-            case "GBASE8S" -> "com.gbasedbt.jdbc.Driver";
-            case "OSCAR" -> "com.oscar.Driver";
-            default -> "";
-        };
+        if (dbType == null || dbType.isBlank()) return "";
+        String type = dbType.trim().toUpperCase(java.util.Locale.ROOT);
+        for (Map<String, String> t : getDatabaseTypes()) {
+            if (type.equals(t.get("type"))) {
+                return t.getOrDefault("driverClass", "");
+            }
+        }
+        return "";
     }
 }

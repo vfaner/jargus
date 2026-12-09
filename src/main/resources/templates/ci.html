@@ -350,6 +350,14 @@
                            autocomplete="new-password">
                 </div>
             </div>
+            <div class="field">
+                <label for="trig-scanMode" th:text="#{ci.opt.scanMode}">Scan scope</label>
+                <select class="input" id="trig-scanMode">
+                    <option value="FULL" th:text="#{ci.scanMode.full}">Full branch</option>
+                    <option value="INCREMENTAL" th:text="#{ci.scanMode.incremental}">Changed files only</option>
+                </select>
+                <div class="field-hint" th:text="#{ci.scanMode.hint}">Incremental only applies to MR/PR events.</div>
+            </div>
             <div class="grid-2" style="grid-template-columns: 1fr 1fr 1fr;">
                 <div class="field">
                     <label class="switch">
@@ -660,6 +668,7 @@
             if (!id) {
                 document.getElementById('trigger-form').reset();
                 document.getElementById('trig-enableAiReview').checked = true;
+                document.getElementById('trig-scanMode').value = 'FULL';
                 document.getElementById('trig-secret-field').hidden = true;
                 trigSecret.set('', false);
                 document.getElementById('trig-repoScope').value = '';
@@ -699,6 +708,8 @@
                 document.getElementById('trig-includeTestCode').checked = !!t.includeTestCode;
                 document.getElementById('trig-enableAiReview').checked = !!t.enableAiReview;
                 document.getElementById('trig-autoComment').checked = !!t.autoComment;
+                document.getElementById('trig-scanMode').value =
+                    t.scanMode === 'INCREMENTAL' ? 'INCREMENTAL' : 'FULL';
                 trigNotifyEnabled.checked = !!t.notifyEnabled;
                 trigNotifyField.hidden = !trigNotifyEnabled.checked;
                 trigNotifyMs.set(t.notifyRecipientIds || '');
@@ -729,6 +740,7 @@
                 includeTestCode: document.getElementById('trig-includeTestCode').checked,
                 enableAiReview: document.getElementById('trig-enableAiReview').checked,
                 autoComment: document.getElementById('trig-autoComment').checked,
+                scanMode: document.getElementById('trig-scanMode').value,
                 notifyEnabled: trigNotifyEnabled.checked,
                 notifyRecipientIds: trigNotifyEnabled.checked ? (trigNotifyMs.get() || null) : null
             };

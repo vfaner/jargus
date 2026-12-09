@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS scan_task (
     task_name VARCHAR(256) NOT NULL COMMENT '任务名称',
     project_name VARCHAR(256) COMMENT '项目名称',
     source_type VARCHAR(32) NOT NULL COMMENT '来源类型',
+    scan_scope VARCHAR(16) DEFAULT 'FULL' COMMENT '检查范围 FULL/INCREMENTAL',
     status VARCHAR(32) DEFAULT 'PENDING' COMMENT '状态',
     total_files INT DEFAULT 0 COMMENT '总文件数',
     total_lines INT DEFAULT 0 COMMENT '总代码行数',
@@ -231,6 +232,7 @@ CREATE TABLE IF NOT EXISTS ci_trigger_config (
     repo_username VARCHAR(128) COMMENT '私有仓库克隆用户名',
     repo_token VARCHAR(512) COMMENT '私有仓库访问令牌（AES 加密存储）',
     branch_filter VARCHAR(256) COMMENT '分支过滤',
+    scan_mode VARCHAR(16) DEFAULT 'FULL' COMMENT '检查范围 FULL/INCREMENTAL',
     skip_unit_test TINYINT(1) DEFAULT 0,
     include_test_code TINYINT(1) DEFAULT 0,
     enable_ai_review TINYINT(1) DEFAULT 1,
@@ -319,21 +321,6 @@ CREATE TABLE IF NOT EXISTS remote_auth_config (
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='远端登录配置';
-
--- ============================================================
--- 表 15: sys_oper_log (操作日志)
--- ============================================================
-CREATE TABLE IF NOT EXISTS sys_oper_log (
-    id BIGINT PRIMARY KEY AUTO_INCREMENT,
-    username VARCHAR(64) COMMENT '操作人',
-    operation VARCHAR(128) COMMENT '操作描述',
-    method VARCHAR(16) COMMENT 'HTTP 方法',
-    params TEXT COMMENT '请求参数 JSON',
-    ip VARCHAR(64) COMMENT '来源 IP',
-    status VARCHAR(16) COMMENT '状态',
-    error_msg VARCHAR(512) COMMENT '错误信息',
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='操作日志';
 
 -- ============================================================
 -- 表 16: gate_setting (质量门禁自定义配置，单行 id=1；无行=用 application.yml 默认值)
@@ -435,9 +422,8 @@ INSERT INTO llm_template (template_name, provider_name, protocol_type, base_url,
 
 -- 插入默认检查器配置（与 schema-h2.sql 保持一致）
 INSERT INTO checker_config (checker_code, checker_name, checker_category, description, is_enabled, is_local, sort_order) VALUES
-('compilation', '编译诊断', '基础', '使用 javax.tools 进行编译，获取编译错误和警告', 1, 1, 1),
 ('nullpointer', '空指针检测', '缺陷', '基于AST分析潜在的空指针风险', 1, 1, 2),
-('unused_method', '未使用方法检测', '冗余', '基于调用图分析未被调用的方法', 1, 1, 3),
+('unused_method', '未使用方法检测', '冗余', '基于调用图分析未被调用的方法', 0, 1, 3),
 ('deprecated_method', '废弃方法检测', '兼容性', '检测使用了 @Deprecated 注解的方法', 1, 1, 4),
 ('complexity', '圈复杂度检测', '质量', '检测圈复杂度超标的方法', 1, 1, 5),
 ('naming', '命名规范检查', '风格', '检查类、方法、变量命名是否符合规范', 1, 1, 6),
@@ -447,8 +433,6 @@ INSERT INTO checker_config (checker_code, checker_name, checker_category, descri
 ('resource_leak', '资源泄露检测', '缺陷', '检测未正确关闭的资源', 1, 1, 10),
 ('security', '安全漏洞检测', '安全', '检测常见的安全漏洞', 1, 1, 11),
 ('concurrency', '并发问题检测', '并发', '检测多线程并发问题', 1, 1, 12),
-('performance', '性能问题检测', '性能', '检测常见性能问题', 1, 1, 13),
-('spring_best_practice', 'Spring最佳实践', '框架', '检查Spring使用的最佳实践', 1, 1, 14),
 ('ai_semantic', 'AI语义评审', 'AI', '使用AI进行语义级代码评审', 1, 0, 15),
 ('ai_security', 'AI安全评审', 'AI', '使用AI进行安全漏洞深度分析', 1, 0, 16),
 ('ai_design', 'AI设计评审', 'AI', '使用AI进行代码设计评审', 1, 0, 17),

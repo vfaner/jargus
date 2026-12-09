@@ -114,7 +114,9 @@ app:
   # JWT 过期时间（小时）
   jwt-expire-hours: 24
   # 对外可访问的基础地址（CI 回调 target_url / webhook URL 拼接）
-  webhook-base-url: http://localhost:8080
+  # 留空 = 自动：优先使用管理员当前访问的 Host，其次自动探测本机 IPv4；
+  # 容器部署（容器内网 IP 外部不可达）请显式设置 APP_WEBHOOK_BASE_URL 或启动参数。
+  webhook-base-url: ${APP_WEBHOOK_BASE_URL:}
   # 质量门禁评分与阈值（QualityGateService 读取，页面展示真实值）
   gate:
     blocker-weight: 25    # 每个阻断(BLOCKER)扣分
@@ -170,7 +172,6 @@ logging:
 # ============================================================
 datasource:
   default:
-    type: H2
     driver-class-name: org.h2.Driver
     url: jdbc:h2:file:./data/jargus;DB_CLOSE_DELAY=-1;AUTO_SERVER=TRUE;MODE=MySQL
     username: sa
@@ -179,5 +180,3 @@ datasource:
       maximum-pool-size: 10
       minimum-idle: 5
       connection-timeout: 30000
-      idle-timeout: 600000
-      max-lifetime: 1800000

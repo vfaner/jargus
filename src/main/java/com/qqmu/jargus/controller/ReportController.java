@@ -108,7 +108,7 @@ public class ReportController {
      * 在线预览 HTML 报告
      */
     @GetMapping("/{taskId}/preview")
-    public ResponseEntity<String> preview(@PathVariable Long taskId) {
+    public ResponseEntity<org.springframework.core.io.Resource> preview(@PathVariable Long taskId) {
         try {
             Path reportFile = reportService.getReportFile(taskId, "html");
             if (!Files.exists(reportFile)) {
@@ -117,13 +117,13 @@ public class ReportController {
             if (!Files.exists(reportFile)) {
                 return ResponseEntity.notFound().build();
             }
-            String html = Files.readString(reportFile, StandardCharsets.UTF_8);
+            // 流式输出，不把整份 HTML 读成 String 再复制一份进堆
             return ResponseEntity.ok()
-                    .contentType(MediaType.TEXT_HTML)
-                    .body(html);
+                    .contentType(MediaType.parseMediaType("text/html;charset=UTF-8"))
+                    .body(new org.springframework.core.io.FileSystemResource(reportFile));
         } catch (Exception e) {
             log.error("预览报告失败: taskId={}", taskId, e);
-            return ResponseEntity.internalServerError().body("报告生成失败: " + e.getMessage());
+            return ResponseEntity.internalServerError().build();
         }
     }
 }

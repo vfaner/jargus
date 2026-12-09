@@ -19,6 +19,11 @@ public class EncryptionConfig {
 
     @PostConstruct
     public void init() {
+        if (cryptoKey != null && !cryptoKey.isBlank() && cryptoKey.trim().length() < 16) {
+            // setSecretKey 会静默忽略短于 16 位的密钥，运维容易误以为已覆盖默认密钥
+            log.error("APP_CRYPTO_KEY 已配置但长度不足 16 个字符，未生效，仍在使用源码内置默认密钥；"
+                    + "请配置至少 16 个字符后重启（已加密数据需用同一密钥才能解密）");
+        }
         CryptoUtil.setSecretKey(cryptoKey);
         if (CryptoUtil.isDefaultKeyInUse()) {
             log.warn("未配置 app.crypto-key，正在使用源码内置默认加密密钥（随源码公开可知）："

@@ -56,6 +56,9 @@ public class ProjectEnvService {
                 }
             });
 
+    /** 按快照路径的细粒度分析锁，避免不同项目的 analyze 互相阻塞。 */
+    private final Map<Path, Object> analyzeLocks = new java.util.concurrent.ConcurrentHashMap<>();
+
     public ProjectEnvService() {
         ParserConfiguration config = new ParserConfiguration();
         config.setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_17);
@@ -74,17 +77,21 @@ public class ProjectEnvService {
         if (cached != null) {
             return cached;
         }
-        // 整段 analyze+put 加同一把锁：两个线程同时 miss 同一快照路径时，第二个线程等第一个跑完
-        // 再走 cache.get 命中，避免双倍 JavaParser 全量分析的 CPU/IO。
-        // synchronizedMap 的锁就是它自身，这里显式 synchronized 与 map 内部一致。
-        synchronized (cache) {
-            ProjectInfo doubleCheck = cache.get(key);
-            if (doubleCheck != null) {
-                return doubleCheck;
+        // 按快照路径分别加锁：同一路径的并发 miss 只分析一次，
+        // 不同项目的分析互不阻塞（旧实现锁整个 cache，3 个扫描的环境分析会串行）
+        Object lock = analyzeLocks.computeIfAbsent(key, k -> new Object());
+        try {
+            synchronized (lock) {
+                ProjectInfo doubleCheck = cache.get(key);
+                if (doubleCheck != null) {
+                    return doubleCheck;
+                }
+                ProjectInfo info = doAnalyzeProject(sourceRoot);
+                cache.put(key, info);
+                return info;
             }
-            ProjectInfo info = doAnalyzeProject(sourceRoot);
-            cache.put(key, info);
-            return info;
+        } finally {
+            analyzeLocks.remove(key, lock);
         }
     }
 

@@ -64,8 +64,10 @@ public class SchemaMigrations {
         ensureColumn(jdbc, meta, f, "scan_task", "notify_enabled", DialectDdl.boolDefault(f, false));
         ensureColumn(jdbc, meta, f, "scan_task", "notify_recipient_ids", DialectDdl.varchar(f, 512));
         ensureColumn(jdbc, meta, f, "scan_task", "mail_status", DialectDdl.varchar(f, 16));
+        ensureColumn(jdbc, meta, f, "scan_task", "scan_scope", DialectDdl.varchar(f, 16) + " DEFAULT 'FULL'");
         ensureColumn(jdbc, meta, f, "ci_trigger_config", "notify_enabled", DialectDdl.boolDefault(f, false));
         ensureColumn(jdbc, meta, f, "ci_trigger_config", "notify_recipient_ids", DialectDdl.varchar(f, 512));
+        ensureColumn(jdbc, meta, f, "ci_trigger_config", "scan_mode", DialectDdl.varchar(f, 16) + " DEFAULT 'FULL'");
         // 旧库补建表（全新库 initializeSchema 已建，守卫直接跳过）
         ensureUserTables(jdbc, meta, f);
         ensureGateSettingTable(jdbc, meta, f);
@@ -100,6 +102,13 @@ public class SchemaMigrations {
      * SELECT COUNT 再 INSERT（Oracle/SQL Server 不支持无 FROM 的 INSERT...SELECT）
      */
     private void seedNewCheckers(JdbcTemplate jdbc) {
+        // 历史版本种下过三个“只有开关、没有实现”的检查器，升级时清理掉
+        try {
+            jdbc.update("DELETE FROM checker_config WHERE checker_code IN "
+                    + "('compilation','performance','spring_best_practice')");
+        } catch (Exception e) {
+            log.warn("清理未实现检查器配置失败: {}", e.getMessage());
+        }
         Object[][] seeds = {
                 {"architecture", "架构约束检查", "架构",
                         "检查分层架构约束：控制器不得跨层访问DAO、下层不得反向依赖上层、实体不得泄漏到接口层",
@@ -126,7 +135,7 @@ public class SchemaMigrations {
         }
     }
 
-    /** 用户/远程认证/操作日志三表（旧库升级） */
+    /** 用户/远程认证两表（旧库升级）；操作日志表已废弃，不再创建 */
     private void ensureUserTables(JdbcTemplate jdbc, SchemaMetadata meta, Family f) {
         createIfAbsent(jdbc, meta, f, "sys_user", List.of(
                 DialectDdl.identityPk(f),
@@ -157,17 +166,6 @@ public class SchemaMigrations {
                 "is_enabled " + DialectDdl.boolDefault(f, false),
                 DialectDdl.timestampNow("created_at", f),
                 DialectDdl.timestampNow("updated_at", f)
-        ));
-        createIfAbsent(jdbc, meta, f, "sys_oper_log", List.of(
-                DialectDdl.identityPk(f),
-                "username " + DialectDdl.varchar(f, 64),
-                "operation " + DialectDdl.varchar(f, 128),
-                "method " + DialectDdl.varchar(f, 16),
-                "params " + DialectDdl.text(f),
-                "ip " + DialectDdl.varchar(f, 64),
-                "status " + DialectDdl.varchar(f, 16),
-                "error_msg " + DialectDdl.varchar(f, 512),
-                DialectDdl.timestampNow("created_at", f)
         ));
     }
 

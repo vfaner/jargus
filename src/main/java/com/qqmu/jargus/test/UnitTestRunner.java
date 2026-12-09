@@ -189,7 +189,8 @@ public class UnitTestRunner {
             Path workingDir = findGradleDir(projectPath);
 
             ProcessBuilder pb = new ProcessBuilder(
-                    "gradle", "test", "--quiet"
+                    // --no-daemon：避免复用/残留 Gradle daemon，超时后干净结束
+                    "gradle", "test", "--quiet", "--no-daemon"
             );
             pb.directory(workingDir.toFile());
             pb.redirectErrorStream(true);

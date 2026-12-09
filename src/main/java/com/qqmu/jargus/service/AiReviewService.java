@@ -40,27 +40,6 @@ public class AiReviewService {
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     /**
-     * 语义评审（通用代码质量分析）
-     */
-    public List<CheckIssue> semanticReview(CheckContext context) {
-        return review(context, "semantic");
-    }
-
-    /**
-     * 安全评审
-     */
-    public List<CheckIssue> securityReview(CheckContext context) {
-        return review(context, "security");
-    }
-
-    /**
-     * 设计评审
-     */
-    public List<CheckIssue> designReview(CheckContext context) {
-        return review(context, "design");
-    }
-
-    /**
      * 合并评审：单次 LLM 调用覆盖多个评审维度（semantic/security/design）。
      *
      * 提示词要求每条问题携带 type 字段标明所属维度，解析时按 type 归入
@@ -69,10 +48,23 @@ public class AiReviewService {
      * @param reviewTypes 启用的维度列表（非空，取值 semantic/security/design）
      */
     public List<CheckIssue> combinedReview(CheckContext context, List<String> reviewTypes) {
+        return combinedReview(context, reviewTypes, aiClientFactory.getActiveClient());
+    }
+
+    /**
+     * 当前启用的 AI 客户端。AI 批量阶段开始时取一次传入，避免逐文件重复查库并 AES 解密。
+     */
+    public AiChatClient activeClient() {
+        return aiClientFactory.getActiveClient();
+    }
+
+    /**
+     * 合并评审（使用调用方预先取好的客户端）。
+     */
+    public List<CheckIssue> combinedReview(CheckContext context, List<String> reviewTypes, AiChatClient client) {
         if (reviewTypes == null || reviewTypes.isEmpty()) {
             return Collections.emptyList();
         }
-        AiChatClient client = aiClientFactory.getActiveClient();
         if (client == null) {
             log.debug("AI 未配置，跳过 AI 评审");
             return Collections.emptyList();
@@ -104,43 +96,6 @@ public class AiReviewService {
         }
     }
 
-    /**
-     * 执行单维度 AI 评审
-     */
-    private List<CheckIssue> review(CheckContext context, String reviewType) {
-        AiChatClient client = aiClientFactory.getActiveClient();
-        if (client == null) {
-            log.debug("AI 未配置，跳过 AI 评审");
-            return Collections.emptyList();
-        }
-
-        try {
-            String systemPrompt = buildSystemPrompt(reviewType);
-            String userPrompt = buildUserPrompt(context);
-
-            AiChatRequest request = AiChatRequest.builder()
-                    .systemPrompt(systemPrompt)
-                    .userPrompt(userPrompt)
-                    .temperature(0.3)
-                    // maxTokens 不在此硬编码：由厂商配置中的「最大 Token 限制」决定（默认不限制）
-                    .variables(buildVars(context))
-                    .build();
-
-            AiChatResponse response = client.chat(request);
-
-            if (!response.isSuccess()) {
-                log.warn("AI 评审失败: {}", response.getErrorMessage());
-                return Collections.emptyList();
-            }
-
-            return parseIssues(response.getContent(), reviewType, context);
-
-        } catch (Exception e) {
-            log.error("AI 评审异常: {}", e.getMessage(), e);
-            return Collections.emptyList();
-        }
-    }
-
     private Map<String, String> buildVars(CheckContext context) {
         Map<String, String> vars = new HashMap<>();
         vars.put("code", context.getSourceCode());
@@ -148,24 +103,6 @@ public class AiReviewService {
         vars.put("jdk_version", context.getJdkVersion() != null ? context.getJdkVersion() : "");
         vars.put("spring_boot_version", context.getSpringBootVersion() != null ? context.getSpringBootVersion() : "");
         return vars;
-    }
-
-    /**
-     * 构建系统提示词
-     */
-    private String buildSystemPrompt(String reviewType) {
-        String basePrompt = "你是一位资深的 Java 代码审查专家。请仔细审查以下代码，找出其中的问题。" +
-                "请以 JSON 数组格式返回结果，每个问题包含以下字段：" +
-                "title（问题标题）、description（问题描述）、level（严重程度，五选一：BLOCKER 阻断/CRITICAL 严重/MAJOR 主要/MINOR 次要/INFO 提示）、" +
-                "line（行号）、suggestion（修复建议）。" +
-                "只返回 JSON 数组，不要返回其他文字。" +
-                "字符串值必须是合法 JSON 字符串：内容里出现的双引号写成 \\\" 或改用「」，字符串内不要裸换行。";
-
-        return switch (reviewType) {
-            case "security" -> basePrompt + "\n重点关注：安全漏洞、注入风险、敏感信息泄露、权限问题、加密问题等。";
-            case "design" -> basePrompt + "\n重点关注：代码设计、架构模式、SOLID 原则、可扩展性、可维护性、耦合度等。";
-            default -> basePrompt + "\n关注：代码质量、可读性、最佳实践、潜在 bug、性能问题等。";
-        };
     }
 
     /**
@@ -212,13 +149,6 @@ public class AiReviewService {
         }
         sb.append("```\n");
         return sb.toString();
-    }
-
-    /**
-     * 解析 AI 返回的问题（单维度入口，检查器独立调用时使用）
-     */
-    private List<CheckIssue> parseIssues(String responseContent, String reviewType, CheckContext context) {
-        return parseIssues(responseContent, List.of(reviewType), context);
     }
 
     /**

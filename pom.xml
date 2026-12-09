@@ -54,8 +54,6 @@
         <gbasedbt.version>3.6.5.21</gbasedbt.version>
         <openpdf.version>1.3.30</openpdf.version>
         <jgit.version>6.8.0.202311291450-r</jgit.version>
-        <commons-lang3.version>3.14.0</commons-lang3.version>
-        <commons-io.version>2.15.1</commons-io.version>
         <lombok.version>1.18.30</lombok.version>
     </properties>
 
@@ -263,18 +261,6 @@
             <artifactId>jjwt-jackson</artifactId>
             <version>0.12.3</version>
             <scope>runtime</scope>
-        </dependency>
-
-        <!-- Utilities -->
-        <dependency>
-            <groupId>org.apache.commons</groupId>
-            <artifactId>commons-lang3</artifactId>
-            <version>${commons-lang3.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>commons-io</groupId>
-            <artifactId>commons-io</artifactId>
-            <version>${commons-io.version}</version>
         </dependency>
 
         <!-- Markdown 渲染（系统信息页内置发布说明转 HTML） -->

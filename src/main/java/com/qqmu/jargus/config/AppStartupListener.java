@@ -10,6 +10,10 @@ import com.qqmu.jargus.service.SchemaInitService;
 import com.qqmu.jargus.service.SchemaMigrations;
 import com.qqmu.jargus.service.SeverityMigrationService;
 import com.qqmu.jargus.service.SsoConfigService;
+import com.qqmu.jargus.entity.CiScanRecord;
+import com.qqmu.jargus.entity.ScanTask;
+import com.qqmu.jargus.mapper.CiScanRecordMapper;
+import com.qqmu.jargus.mapper.ScanTaskMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -39,6 +43,8 @@ public class AppStartupListener {
     private final SeverityMigrationService severityMigrationService;
     private final ReportService reportService;
     private final SsoConfigService ssoConfigService;
+    private final ScanTaskMapper scanTaskMapper;
+    private final CiScanRecordMapper ciScanRecordMapper;
 
     @Value("${app.sso.reset-local-login:false}")
     private boolean resetLocalLogin;
@@ -69,6 +75,9 @@ public class AppStartupListener {
             // 增量迁移（幂等；对活库执行，方言中立）
             schemaMigrations.runAll(dataSource, dialect);
 
+            // 停在 RUNNING/PENDING 的任务属于上次进程崩溃/重启时丢失的队列，标记失败后用户才能重跑/删除
+            recoverStaleTasks();
+
             // 统一认证安全网：配置错误导致本地登录关闭且 SSO 不可用时自动放开
             ssoConfigService.applyStartupSafetyNets(resetLocalLogin);
 
@@ -92,5 +101,30 @@ public class AppStartupListener {
         log.info("  百目 JArgus 启动成功！");
         log.info("  访问地址: http://localhost:8080");
         log.info("========================================");
+    }
+
+    /**
+     * 回收上次进程遗留的未完成任务。
+     * 扫描队列是内存态，重启后 RUNNING/PENDING 永远不会再被消费；
+     * 不处理会永久卡住结果页，并且阻塞删除与数据库切换。
+     */
+    private void recoverStaleTasks() {
+        try {
+            int tasks = scanTaskMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<ScanTask>()
+                            .in("status", "RUNNING", "PENDING")
+                            .set("status", "FAILED")
+                            .set("error_message", "应用重启导致扫描中断，请重新发起")
+                            .set("updated_at", java.time.LocalDateTime.now()));
+            int records = ciScanRecordMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<CiScanRecord>()
+                            .in("status", "RUNNING", "PENDING")
+                            .set("status", "FAILED"));
+            if (tasks > 0 || records > 0) {
+                log.warn("启动回收未完成任务: scan_task={}, ci_scan_record={}", tasks, records);
+            }
+        } catch (Exception e) {
+            log.warn("回收未完成任务失败: {}", e.getMessage());
+        }
     }
 }

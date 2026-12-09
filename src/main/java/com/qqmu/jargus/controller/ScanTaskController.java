@@ -188,6 +188,8 @@ public class ScanTaskController {
         } catch (RejectedExecutionException e) {
             scanTaskService.updateTaskStatus(task.getId(), "FAILED",
                     "扫描排队已满（达到并发上限），请稍后重试");
+            // 任务不会被执行：释放已落盘的快照，避免反复重试把磁盘占满
+            scanTaskService.discardSnapshot(task.getId());
             return false;
         }
     }

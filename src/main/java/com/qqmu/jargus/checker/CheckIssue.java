@@ -59,27 +59,4 @@ public class CheckIssue {
     /** 是否 AI 生成 */
     private boolean aiGenerated;
 
-    /**
-     * 创建一个简单的问题
-     */
-    public static CheckIssue simple(
-            @NonNull CheckerType checkerType,
-            @NonNull IssueLevel level,
-            String ruleCode,
-            String title,
-            String filePath,
-            int lineStart
-    ) {
-        return CheckIssue.builder()
-                .checkerType(checkerType)
-                .checkerName(checkerType.getName())
-                .level(level)
-                .ruleCode(ruleCode)
-                .title(title)
-                .filePath(filePath)
-                .lineStart(lineStart)
-                .lineEnd(lineStart)
-                .severity(5 - level.ordinal())
-                .build();
-    }
 }

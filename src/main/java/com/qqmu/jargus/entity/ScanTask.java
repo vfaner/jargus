@@ -27,7 +27,10 @@ public class ScanTask {
     /** 来源类型: ZIP/PASTE/GIT/CI */
     private String sourceType;
 
-    /** 状态: PENDING/RUNNING/SUCCESS/FAILED/CANCELLED */
+    /** 检查范围: FULL=全量 / INCREMENTAL=仅变更文件（增量模式下跳过跨文件检查器） */
+    private String scanScope;
+
+    /** 状态: PENDING/RUNNING/SUCCESS/FAILED */
     private String status;
 
     /** 总文件数 */

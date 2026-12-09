@@ -86,7 +86,8 @@ public class CiWebhookService {
 
         // 异步执行扫描（独立线程池，按记录隔离工作目录）
         try {
-            ciScanExecutor.runGitScan(record.getId(), config, event.repoUrl, event.branch, event.commitId);
+            ciScanExecutor.runGitScan(record.getId(), config, event.repoUrl, event.branch,
+                    event.commitId, event.mrPrId);
         } catch (RejectedExecutionException e) {
             log.warn("CI 扫描排队已满，拒绝执行: recordId={}", record.getId());
             ciTriggerService.updateRecordStatus(record.getId(), "FAILED", null);
@@ -145,6 +146,7 @@ public class CiWebhookService {
                 scanTaskService.executeScanAsync(task.getId());
             } catch (RejectedExecutionException e) {
                 scanTaskService.updateTaskStatus(task.getId(), "FAILED", "扫描排队已满，请稍后重试");
+                scanTaskService.discardSnapshot(task.getId());
                 ciTriggerService.updateRecordStatus(record.getId(), "FAILED", null);
                 throw new RuntimeException("当前扫描任务过多（已达并发上限），请稍后重试");
             }

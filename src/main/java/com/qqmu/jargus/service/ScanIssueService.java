@@ -8,6 +8,7 @@ import com.qqmu.jargus.mapper.ScanTaskMapper;
 import com.qqmu.jargus.util.IssuePoints;
 import com.qqmu.jargus.util.PageUtils;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
@@ -34,6 +35,8 @@ public class ScanIssueService {
 
     private final ScanIssueMapper scanIssueMapper;
     private final ScanTaskMapper scanTaskMapper;
+    /** 用 ObjectProvider 延迟取：ScanTaskService 经 MailNotifyService 依赖本服务，直接注入会成环 */
+    private final org.springframework.beans.factory.ObjectProvider<ScanTaskService> scanTaskServiceProvider;
 
     /**
      * 分页查询任务的问题列表
@@ -364,9 +367,19 @@ public class ScanIssueService {
         ScanIssue issue = scanIssueMapper.selectById(issueId);
         if (issue == null) return false;
 
-        issue.setIsIgnored(true);
-        issue.setIgnoreType(ignoreType != null ? ignoreType : "SINGLE");
-        issue.setIgnoreReason(reason);
-        return scanIssueMapper.updateById(issue) > 0;
+        // 只更新忽略相关列：全字段回写会把并发写进来的 ai_suggestion 覆盖回旧值
+        int rows = scanIssueMapper.update(null, new UpdateWrapper<ScanIssue>()
+                .eq("id", issueId)
+                .set("is_ignored", true)
+                .set("ignore_type", ignoreType != null ? ignoreType : "SINGLE")
+                .set("ignore_reason", reason));
+        if (rows > 0 && issue.getTaskId() != null) {
+            // 历史页/仪表盘读的是任务计数列，忽略后必须同步重算
+            ScanTaskService svc = scanTaskServiceProvider.getIfAvailable();
+            if (svc != null) {
+                svc.refreshTaskIssueStats(issue.getTaskId());
+            }
+        }
+        return rows > 0;
     }
 }

@@ -75,6 +75,7 @@ public class PageController {
     private final MailRecipientService mailRecipientService;
     private final VersionService versionService;
     private final SsoConfigService ssoConfigService;
+    private final com.qqmu.jargus.util.WebhookUrlResolver webhookUrlResolver;
     private final MessageSource messageSource;
 
     @Value("${app.work-dir:./work}")
@@ -383,9 +384,15 @@ public class PageController {
     // ── 管理员：CI/CD ─────────────────────────────────────────
 
     @GetMapping("/ci")
-    public String ci(Model model) {
+    public String ci(Model model, jakarta.servlet.http.HttpServletRequest request) {
         if (!admin()) return ADMIN_REDIRECT;
         var triggerList = ciTriggerService.list(1, 100, null).getRecords();
+        // 老数据里存的是 localhost 时，按管理员当前访问的地址展示，避免复制到 GitLab 后回调失败
+        String host = request.getHeader("Host");
+        boolean secure = com.qqmu.jargus.util.WebhookUrlResolver.isSecureRequest(request.isSecure(), request.getHeader("X-Forwarded-Proto"));
+        for (var t : triggerList) {
+            t.setWebhookUrl(webhookUrlResolver.preferRequestHost(t.getWebhookUrl(), host, secure));
+        }
         model.addAttribute("triggers", triggerList);
         model.addAttribute("tokens", ciTokenService.list(1, 100, null).getRecords());
         model.addAttribute("records", ciTriggerService.listRecords(1, 50, null).getRecords());

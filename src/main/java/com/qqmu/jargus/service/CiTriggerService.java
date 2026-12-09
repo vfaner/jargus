@@ -12,7 +12,6 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.security.SecureRandom;
@@ -29,9 +28,7 @@ public class CiTriggerService {
 
     private final CiTriggerConfigMapper triggerConfigMapper;
     private final CiScanRecordMapper scanRecordMapper;
-
-    @Value("${app.webhook-base-url:http://localhost:8080}")
-    private String webhookBaseUrl;
+    private final com.qqmu.jargus.util.WebhookUrlResolver webhookUrlResolver;
 
     private static final SecureRandom random = new SecureRandom();
 
@@ -61,7 +58,7 @@ public class CiTriggerService {
         return config;
     }
 
-    public CiTriggerConfig create(CiTriggerConfig config) {
+    public CiTriggerConfig create(CiTriggerConfig config, String requestHost, boolean secure) {
         normalizePlatformUrl(config);
         // 生成 secret token（明文仅本次返回给页面展示一次，库存密文）
         String secret = generateSecret();
@@ -70,29 +67,44 @@ public class CiTriggerService {
         if (config.getRepoUsername() != null && config.getRepoUsername().isBlank()) {
             config.setRepoUsername(null);
         }
-        config.setWebhookUrl(webhookBaseUrl + "/api/ci/webhook/" + config.getId());
+        String baseUrl = webhookUrlResolver.resolveBase(requestHost, secure);
+        config.setWebhookUrl(baseUrl + "/api/ci/webhook/" + config.getId());
         config.setSecretToken(CryptoUtil.encrypt(secret));
         config.setIsEnabled(config.getIsEnabled() != null ? config.getIsEnabled() : true);
         config.setSkipUnitTest(config.getSkipUnitTest() != null ? config.getSkipUnitTest() : true);
         config.setIncludeTestCode(config.getIncludeTestCode() != null ? config.getIncludeTestCode() : false);
         config.setEnableAiReview(config.getEnableAiReview() != null ? config.getEnableAiReview() : true);
         config.setAutoComment(config.getAutoComment() != null ? config.getAutoComment() : false);
+        config.setScanMode(normalizeScanMode(config.getScanMode()));
         config.setCreatedAt(LocalDateTime.now());
         config.setUpdatedAt(LocalDateTime.now());
         triggerConfigMapper.insert(config);
         // 回填 webhook URL
-        config.setWebhookUrl(webhookBaseUrl + "/api/ci/webhook/" + config.getId());
+        config.setWebhookUrl(baseUrl + "/api/ci/webhook/" + config.getId());
         triggerConfigMapper.updateById(config);
         // 明文密钥只返回这一次
         config.setSecretToken(secret);
         return config;
     }
 
-    public boolean update(Long id, CiTriggerConfig config) {
+    public boolean update(Long id, CiTriggerConfig config, String requestHost, boolean secure) {
         config.setId(id);
         normalizePlatformUrl(config);
+        if (config.getScanMode() != null) {
+            config.setScanMode(normalizeScanMode(config.getScanMode()));
+        }
         config.setSecretToken(null);  // 不允许通过编辑修改 secret（重置走 reset-secret）
-        config.setWebhookUrl(null);
+        // 每次保存都按「显式配置 > 当前访问地址 > 自动探测」刷新一次，老数据里的 localhost 会随之纠正；
+        // 但库里已是真实地址且没有显式配置时保持不变，避免从内网/VPN 编辑一次就把公网地址改坏
+        CiTriggerConfig stored = triggerConfigMapper.selectById(id);
+        String storedUrl = stored == null ? null : stored.getWebhookUrl();
+        if (!webhookUrlResolver.hasExplicitBase() && storedUrl != null
+                && !webhookUrlResolver.isLoopbackUrl(storedUrl)) {
+            config.setWebhookUrl(storedUrl);
+        } else {
+            config.setWebhookUrl(webhookUrlResolver.resolveBase(requestHost, secure)
+                    + "/api/ci/webhook/" + id);
+        }
         // 仓库令牌：留空(null)=不修改；非空=加密后覆盖
         boolean tokenProvided = config.getRepoToken() != null && !config.getRepoToken().isBlank();
         if (tokenProvided) {
@@ -140,6 +152,11 @@ public class CiTriggerService {
     public static String decryptStored(String stored) {
         if (stored == null || stored.isEmpty()) return stored;
         return CryptoUtil.decrypt(stored);
+    }
+
+    /** 检查范围只允许 FULL / INCREMENTAL，其它值一律按 FULL 处理。 */
+    private static String normalizeScanMode(String mode) {
+        return "INCREMENTAL".equalsIgnoreCase(mode) ? "INCREMENTAL" : "FULL";
     }
 
     /**

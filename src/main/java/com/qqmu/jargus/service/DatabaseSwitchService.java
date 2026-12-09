@@ -7,7 +7,9 @@ import com.qqmu.jargus.datasource.DataSourceFactory;
 import com.qqmu.jargus.datasource.DialectDdl;
 import com.qqmu.jargus.datasource.DynamicDataSource;
 import com.qqmu.jargus.datasource.SqlDialectAdapter;
+import com.qqmu.jargus.entity.CiScanRecord;
 import com.qqmu.jargus.entity.ScanTask;
+import com.qqmu.jargus.mapper.CiScanRecordMapper;
 import com.qqmu.jargus.mapper.ScanTaskMapper;
 import com.qqmu.jargus.util.CryptoUtil;
 import com.zaxxer.hikari.HikariDataSource;
@@ -60,6 +62,8 @@ public class DatabaseSwitchService {
     private final AuthService authService;
     private final IgnoreRuleService ignoreRuleService;
     private final ScanTaskMapper scanTaskMapper;
+    private final CiScanRecordMapper ciScanRecordMapper;
+    private final ScanTaskService scanTaskService;
 
     /**
      * 检查目标数据库状态（在切换前调用）。
@@ -154,6 +158,20 @@ public class DatabaseSwitchService {
             result.put("busy", true);
             return result;
         }
+        // AI 后台阶段与深度评审在任务状态变成 SUCCESS 之后仍会写库，必须单独拦住
+        if (scanTaskService.hasActiveBackgroundWork()) {
+            result.put("message", "存在运行中的 AI 评审/深度评审任务，请等待其完成后再切换数据库");
+            result.put("busy", true);
+            return result;
+        }
+        // CI 记录处于 RUNNING 时 scan_task 可能尚未创建，同样会跨库写入
+        Long busyCi = ciScanRecordMapper.selectCount(
+                new QueryWrapper<CiScanRecord>().in("status", "RUNNING", "PENDING"));
+        if (busyCi != null && busyCi > 0) {
+            result.put("message", "存在运行中的 CI 扫描记录，请等待其完成后再切换数据库");
+            result.put("busy", true);
+            return result;
+        }
 
         // ① 控制面读目标行（唯一真源）
         Map<String, Object> row = controlPlane.findById(targetId);
@@ -172,7 +190,7 @@ public class DatabaseSwitchService {
                 ControlPlaneRepository.str(row, "db_type"));
         String targetName = ControlPlaneRepository.str(row, "name");
 
-        DataSource newDataSource;
+        DataSource newDataSource = null;
         try {
             // ② 加载驱动 JAR（Oscar / 自定义库）
             loadDriverJarIfNeeded(row);
@@ -197,14 +215,17 @@ public class DatabaseSwitchService {
             // ⑥ 无表：按需初始化或报错
             if (!schemaExists) {
                 if (!initIfNeeded) {
+                    closeQuietly(newDataSource);
                     result.put("message", "目标数据库未初始化，请确认后重试");
                     return result;
                 }
                 if (!dialect.hasBuiltinDdl()) {
+                    closeQuietly(newDataSource);
                     result.put("message", "该数据库类型暂不支持自动建表，请手工执行 DDL 后重试");
                     return result;
                 }
                 if (!schemaInitService.initializeSchema(newDataSource, dialect)) {
+                    closeQuietly(newDataSource);
                     result.put("message", "表结构初始化失败");
                     return result;
                 }
@@ -229,6 +250,8 @@ public class DatabaseSwitchService {
             // ⑩ 控制面翻转激活标记（此刻尚未替换路由，失败可整体回退）
             controlPlane.setActive(targetId);
         } catch (Exception e) {
+            // 目标池已进入工厂缓存；不关闭会一直占着物理连接
+            closeQuietly(newDataSource);
             result.put("message", "切换失败: " + e.getMessage());
             log.error("数据库切换失败（控制面未变更或已回退）: {}", e.getMessage(), e);
             return result;
@@ -284,6 +307,16 @@ public class DatabaseSwitchService {
             result.put("message", "切换失败（已回滚到原数据库）: " + e.getMessage());
         }
         return result;
+    }
+
+    private void closeQuietly(DataSource ds) {
+        if (ds instanceof HikariDataSource hikari) {
+            try {
+                hikari.close();
+            } catch (Exception e) {
+                log.warn("关闭目标数据源池失败: {}", e.getMessage());
+            }
+        }
     }
 
     /** 目标库 database_config 副本翻转 is_active（布尔字面量按方言：1/0 或 TRUE/FALSE） */

@@ -28,6 +28,7 @@ public class AiSecurityChecker extends AbstractAiChecker {
 
     @Override
     public List<CheckIssue> check(CheckContext context) {
-        return safeCheck(context, aiReviewService::securityReview);
+        // 单独调用入口（扫描主链路走合并评审）：按本维度执行一次合并评审
+        return safeCheck(context, ctx -> aiReviewService.combinedReview(ctx, List.of("security")));
     }
 }

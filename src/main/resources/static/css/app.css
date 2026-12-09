@@ -1641,7 +1641,6 @@ fieldset.bare { border: 0; padding: 0; margin: 0; min-width: 0; }
 .scan-status.is-failed .dot  { background: var(--danger); }
 .scan-status.is-running .dot { background: var(--info); }
 .scan-status.is-pending .dot { background: var(--warn); }
-.scan-status.is-cancelled .dot { background: var(--ink-mute); }
 
 /* 空状态 */
 .empty-state {

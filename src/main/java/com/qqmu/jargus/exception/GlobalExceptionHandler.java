@@ -32,11 +32,33 @@ public class GlobalExceptionHandler {
         return Result.error(403, e.getMessage());
     }
 
+    @ExceptionHandler(org.springframework.dao.DataAccessException.class)
+    @ResponseStatus(HttpStatus.OK)
+    public Result<Void> handleDataAccessException(org.springframework.dao.DataAccessException e) {
+        // 数据库异常信息含完整 SQL/表名/连接串，只进日志，不回给客户端
+        log.error("数据库异常", e);
+        return Result.error(500, "数据库操作失败，请联系管理员");
+    }
+
     @ExceptionHandler(RuntimeException.class)
     @ResponseStatus(HttpStatus.OK)
     public Result<Void> handleRuntimeException(RuntimeException e) {
         log.error("运行时异常: {}", e.getMessage(), e);
+        if (hasSqlCause(e)) {
+            // 服务层常把 SQLException 包进 RuntimeException 并拼上原始 message，这里统一收敛
+            return Result.error(500, "数据库操作失败，请联系管理员");
+        }
         return Result.error(e.getMessage());
+    }
+
+    private static boolean hasSqlCause(Throwable error) {
+        for (Throwable t = error; t != null; t = t.getCause()) {
+            if (t instanceof java.sql.SQLException
+                    || t instanceof org.springframework.dao.DataAccessException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

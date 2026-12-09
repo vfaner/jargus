@@ -683,6 +683,7 @@
         // 代码上下文
         function openContext(id) {
             currentContextId = id;
+            var requestedId = id;
             UI.openModal('context-modal');
             document.getElementById('context-suggestion').style.display = 'none';
             document.getElementById('context-ai').style.display = 'none';
@@ -692,6 +693,8 @@
                 (/*[[#{common.loading}]]*/ 'Loading…') + '</div>';
             // 仅取问题行上下各 10 行，行号与源文件保持一致，窗口外用省略占位
             UI.api.get('/api/issues/' + id + '/context?contextLines=10').then(function (data) {
+                // 连续打开两条问题的上下文时，丢弃先发后到的响应
+                if (currentContextId !== requestedId) return;
                 document.getElementById('context-title').textContent = data.filePath || '';
                 var label = data.lineLabel || (data.issueLineStart + '-' + data.issueLineEnd);
                 document.getElementById('context-sub').textContent =
@@ -731,6 +734,7 @@
                 var box = document.getElementById('context-code');
                 box.innerHTML = html;
             }).catch(function (err) {
+                if (currentContextId !== requestedId) return;
                 document.getElementById('context-code').innerHTML =
                     '<div class="alert alert-danger" style="margin:16px;">' + UI.esc(String(err.message || err)) + '</div>';
             });

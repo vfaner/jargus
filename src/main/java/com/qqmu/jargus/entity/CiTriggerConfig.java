@@ -44,6 +44,9 @@ public class CiTriggerConfig {
     /** 分支过滤（glob 模式，逗号分隔，空=所有分支） */
     private String branchFilter;
 
+    /** 检查范围: FULL=整个分支 / INCREMENTAL=仅本次 MR/PR 变更文件（默认 FULL） */
+    private String scanMode;
+
     /** 是否跳过单元测试 */
     private Boolean skipUnitTest;
 
